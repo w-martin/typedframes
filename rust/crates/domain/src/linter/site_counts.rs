@@ -100,9 +100,8 @@ impl Linter {
                 }
             }
             Expr::Compare(cmp) => {
-                self.collect_subscripts_in_expr(&cmp.left, target_var, out);
-                for c in &cmp.comparators {
-                    self.collect_subscripts_in_expr(c, target_var, out);
+                for operand in cmp.operands.iter() {
+                    self.collect_subscripts_in_expr(operand, target_var, out);
                 }
             }
             Expr::Tuple(t) => {

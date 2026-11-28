@@ -135,7 +135,7 @@ pub(super) fn plain(expr: &Expr) -> bool {
         Expr::UnaryOp(u) => plain(&u.operand),
         Expr::BinOp(b) => plain(&b.left) && plain(&b.right),
         Expr::BoolOp(b) => b.values.iter().all(plain),
-        Expr::Compare(c) => plain(&c.left) && c.comparators.iter().all(plain),
+        Expr::Compare(c) => c.operands.iter().all(plain),
         Expr::List(l) => l.elts.iter().all(plain),
         Expr::Tuple(t) => t.elts.iter().all(plain),
         Expr::Call(c) => {

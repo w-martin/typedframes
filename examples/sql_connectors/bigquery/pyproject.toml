@@ -4,9 +4,9 @@ version = "0.1.0"
 description = "Runnable typedframes example: SQL column inference against BigQuery"
 requires-python = ">=3.11"
 dependencies = [
-    "google-cloud-bigquery>=3.46.2",
-    "pandas-gbq>=0.35.3",
-    "pandas>=3.1.0",
+    "google-cloud-bigquery>=3.47.0",
+    "pandas-gbq>=0.35.4",
+    "pandas>=3.1.1",
     "db-dtypes>=1.9.0",
 ]
 
@@ -25,7 +25,7 @@ sql_dialect = "bigquery"
 [tool.uv]
 # Security floors for transitive dependencies (Dependabot advisories).
 constraint-dependencies = [
-    "certifi>=2026.10.18",
+    "certifi>=2026.11.20",
     "pyasn1>=0.6.5",
-    "setuptools>=84.1.0",
+    "setuptools>=84.2.1",
 ]

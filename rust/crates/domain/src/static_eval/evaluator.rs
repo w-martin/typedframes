@@ -316,16 +316,16 @@ impl<'r> Evaluator<'r> {
 
     fn fstring(&self, fstring: &ast::ExprFString) -> Option<Value> {
         let mut out = String::new();
-        for part in fstring.value.as_slice() {
+        for part in fstring.value.iter() {
             self.fstring_part(&mut out, part)?;
         }
         Some(Value::Str(out))
     }
 
-    fn fstring_part(&self, out: &mut String, part: &ruff_python_ast::FStringPart) -> Option<()> {
+    fn fstring_part(&self, out: &mut String, part: ast::FStringPartRef<'_>) -> Option<()> {
         match part {
-            ast::FStringPart::Literal(lit) => out.push_str(&lit.value),
-            ast::FStringPart::FString(f) => {
+            ast::FStringPartRef::Literal(lit) => out.push_str(&lit.value),
+            ast::FStringPartRef::FString(f) => {
                 for element in f.elements.iter() {
                     match element {
                         ast::InterpolatedStringElement::Literal(lit) => {

@@ -8,15 +8,15 @@ version = "0.1.0"
 description = "Great Expectations examples and comparison with typedframes"
 requires-python = ">=3.11"
 dependencies = [
-    "great-expectations>=1.24.1",
-    "pandas>=3.1.0",
-    "mypy>=2.4.0",
+    "great-expectations>=1.25.0",
+    "pandas>=3.1.1",
+    "mypy>=2.4.1",
 ]
 
 [dependency-groups]
 dev = [
-    "typedframes[mypy]>=0.9.0",
-    "pandas-stubs>=3.0.5.260914",
+    "typedframes[mypy]>=0.15.2",
+    "pandas-stubs>=3.1.0.261029",
 ]
 
 [tool.setuptools]
@@ -25,6 +25,6 @@ packages = []
 [tool.uv]
 # Security floors for transitive dependencies (Dependabot advisories).
 constraint-dependencies = [
-    "certifi>=2026.10.18",
+    "certifi>=2026.11.20",
     "urllib3>=2.8.0",
 ]

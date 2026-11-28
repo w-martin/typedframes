@@ -29,10 +29,7 @@ impl<'a> Collector<'a> {
             Expr::UnaryOp(u) => self.expr(&u.operand, Use::Safe),
             // `a or b` evaluates to one of its operands.
             Expr::BoolOp(b) => b.values.iter().for_each(|v| self.expr(v, use_)),
-            Expr::Compare(c) => {
-                self.expr(&c.left, Use::Safe);
-                c.comparators.iter().for_each(|e| self.expr(e, Use::Safe));
-            }
+            Expr::Compare(c) => c.operands.iter().for_each(|e| self.expr(e, Use::Safe)),
             Expr::If(i) => {
                 self.expr(&i.test, Use::Safe);
                 self.expr(&i.body, use_);
@@ -47,11 +44,10 @@ impl<'a> Collector<'a> {
             Expr::Starred(s) => self.expr(&s.value, Use::Escapes),
             Expr::FString(f) => self.interpolations(
                 f.value
-                    .as_slice()
                     .iter()
                     .filter_map(|p| match p {
-                        ast::FStringPart::FString(f) => Some(f.elements.iter()),
-                        ast::FStringPart::Literal(_) => None,
+                        ast::FStringPartRef::FString(f) => Some(f.elements.iter()),
+                        ast::FStringPartRef::Literal(_) => None,
                     })
                     .flatten(),
             ),

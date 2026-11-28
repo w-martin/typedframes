@@ -4,8 +4,8 @@ version = "0.1.0"
 description = "Runnable typedframes example: SQL column inference against PySpark"
 requires-python = ">=3.11"
 dependencies = [
-    "pyspark>=4.2.0",
-    "pandas>=3.1.0",
+    "pyspark>=4.3.0",
+    "pandas>=3.1.1",
 ]
 
 [dependency-groups]

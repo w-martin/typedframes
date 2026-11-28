@@ -67,8 +67,7 @@ pub(super) struct Compared(Vec<ruff_text_size::TextRange>);
 impl<'a> Visitor<'a> for Compared {
     fn visit_expr(&mut self, expr: &'a Expr) {
         if let Expr::Compare(compare) = expr {
-            self.0.push(compare.left.range());
-            self.0.extend(compare.comparators.iter().map(Ranged::range));
+            self.0.extend(compare.operands.iter().map(Ranged::range));
         }
         ast_visitor::walk_expr(self, expr);
     }

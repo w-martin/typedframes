@@ -245,7 +245,7 @@ fn test_should_copy_only_syntax_tokens_verbatim() {
         assert!(copies_verbatim(kind), "{kind}");
     }
     for kind in [
-        "Name",
+        "Identifier",
         "String",
         "Int",
         "Float",

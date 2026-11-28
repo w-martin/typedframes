@@ -42,7 +42,7 @@ pub(crate) fn eval_fstring_expr(
     env: &HashMap<String, String>,
 ) -> Option<String> {
     let mut result = String::new();
-    for part in fstring.value.as_slice() {
+    for part in fstring.value.iter() {
         eval_fstring_part(env, &mut result, part)?;
     }
     Some(result)
@@ -51,11 +51,11 @@ pub(crate) fn eval_fstring_expr(
 fn eval_fstring_part(
     env: &HashMap<String, String>,
     result: &mut String,
-    part: &ruff_python_ast::FStringPart,
+    part: ast::FStringPartRef<'_>,
 ) -> Option<()> {
     let _: () = match part {
-        ast::FStringPart::Literal(lit) => result.push_str(&lit.value),
-        ast::FStringPart::FString(f) => {
+        ast::FStringPartRef::Literal(lit) => result.push_str(&lit.value),
+        ast::FStringPartRef::FString(f) => {
             eval_fstring_elements(env, result, f)?;
         }
     };

@@ -128,34 +128,34 @@ convention = "google"
 
 [dependency-groups]
 docs = [
-    "mkdocs-material>=9.8.0",
-    "mkdocstrings-python>=2.0.10",
+    "mkdocs-material>=9.8.2",
+    "mkdocstrings-python>=2.0.11",
 ]
 dev = [
-    "pandas>=3.1.0",
-    "pandera>=0.34.1",
+    "pandas>=3.1.1",
+    "pandera>=0.36.0",
     "pip-audit>=2.10.1",
-    "polars>=2.0.0",
+    "polars>=2.2.0",
     "bandit>=1.9.4",
-    "complexipy>=7.0.1,<8",
+    "complexipy>=9.0.0",
     "coverage-threshold>=0.6.2",
     "invoke>=3.0.3",
-    "maturin>=1.15.0",
+    "maturin>=1.16.0",
     "pre-commit>=4.7.0",
-    "pyrefly>=1.4.0",
+    "pyrefly>=1.5.0",
     "pyright>=1.1.414",
-    "pytest>=9.1.1",
+    "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
     "pytest-xdist>=3.8.0",
-    "ruff>=0.17.2",
-    "ty>=0.0.91",
+    "ruff>=0.17.6",
+    "ty>=0.0.112",
     "openpyxl>=3.1.5",
-    "pyarrow>=26.0.0",
-    "xlsxwriter>=3.3.0",
+    "pyarrow>=26.0.1",
+    "xlsxwriter>=3.3.4",
     "fastexcel>=0.21.0",
-    "pandas-stubs>=3.0.5.260914",
-    "mypy>=2.4.0",
-    "trustedlicenses>=0.3.4",
+    "pandas-stubs>=3.1.0.261029",
+    "mypy>=2.4.1",
+    "trustedlicenses>=0.6.0",
 ]
 
 [tool.bandit]
@@ -197,7 +197,7 @@ include = ["tests/**/*.py"]
 [tool.ty.overrides.rules]
 invalid-argument-type = "ignore"
 invalid-assignment = "ignore"
-unresolved-attribute = "ignore"
+missing-attribute = "ignore"
 possibly-missing-attribute = "ignore"
 unused-ignore-comment = "ignore"
 unused-type-ignore-comment = "ignore"
@@ -215,11 +215,12 @@ possibly-missing-attribute = "ignore"
 include = ["examples/**/*.py"]
 
 [tool.ty.overrides.rules]
-unresolved-import = "ignore"
-unresolved-attribute = "ignore"
+import-not-found = "ignore"
+missing-module-member = "ignore"
+missing-attribute = "ignore"
 unresolved-reference = "ignore"
 invalid-assignment = "ignore"
-invalid-return-type = "ignore"
+invalid-explicit-return = "ignore"
 invalid-argument-type = "ignore"
 possibly-missing-attribute = "ignore"
 
@@ -239,8 +240,8 @@ exclude = ["examples/*/*"]
 [tool.uv]
 # Security floors for transitive dependencies (Dependabot advisories).
 constraint-dependencies = [
-    "certifi>=2026.10.18",
-    "filelock>=4.2.1",
-    "msgpack>=1.2.3",
-    "virtualenv>=21.14.9",
+    "certifi>=2026.11.20",
+    "filelock>=4.3.1",
+    "msgpack>=1.2.4",
+    "virtualenv>=21.15.13",
 ]

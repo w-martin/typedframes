@@ -86,9 +86,7 @@ impl UsageScan<'_> {
                         | ast::CmpOp::LtE
                         | ast::CmpOp::Gt
                         | ast::CmpOp::GtE]
-                ) && std::iter::once(&*c.left)
-                    .chain(c.comparators.iter())
-                    .any(|e| self.is_frame_column(e))
+                ) && c.operands.iter().any(|e| self.is_frame_column(e))
             }
             Expr::Call(call) => {
                 let Expr::Attribute(method) = &*call.func else {

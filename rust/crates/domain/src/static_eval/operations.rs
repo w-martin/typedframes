@@ -76,8 +76,9 @@ impl<'r> Evaluator<'r> {
     }
 
     pub(super) fn compare(&self, cmp: &ast::ExprCompare) -> Option<Value> {
-        let mut left = self.ev(&cmp.left)?;
-        for (op, comparator) in cmp.ops.iter().zip(cmp.comparators.iter()) {
+        let (first, rest) = cmp.operands.split_first()?;
+        let mut left = self.ev(first)?;
+        for (op, comparator) in cmp.ops.iter().zip(rest) {
             let right = self.ev(comparator)?;
             let holds = match op {
                 CmpOp::Eq => left.py_eq(&right),

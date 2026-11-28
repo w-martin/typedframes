@@ -384,9 +384,7 @@ fn nested_expressions(expr: &Expr) -> Vec<&Expr> {
         Expr::BinOp(binop) => vec![&*binop.left, &*binop.right],
         Expr::BoolOp(boolop) => boolop.values.iter().collect(),
         Expr::UnaryOp(unary) => vec![&*unary.operand],
-        Expr::Compare(compare) => std::iter::once(&*compare.left)
-            .chain(compare.comparators.iter())
-            .collect(),
+        Expr::Compare(compare) => compare.operands.iter().collect(),
         Expr::List(list) => list.elts.iter().collect(),
         Expr::Tuple(tuple) => tuple.elts.iter().collect(),
         Expr::Set(set) => set.elts.iter().collect(),

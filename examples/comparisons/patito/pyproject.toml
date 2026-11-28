@@ -7,6 +7,6 @@ dependencies = [
     "polars",
     "pandas",
     "pyarrow",
-    "mypy>=2.4.0",
-    "typedframes[mypy]>=0.9.0",
+    "mypy>=2.4.1",
+    "typedframes[mypy]>=0.15.2",
 ]

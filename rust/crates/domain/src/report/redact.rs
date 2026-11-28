@@ -204,7 +204,7 @@ impl Redactor<'_> {
             .filter(|t| !Self::is_trivia(&t.kind));
         let equals = earlier.next()?;
         let name = earlier.next()?;
-        (equals.kind == "Equal" && name.kind == "Name")
+        (equals.kind == "Equal" && name.kind == "Identifier")
             .then(|| self.source[name.start..name.end].to_string())
     }
 
@@ -300,12 +300,12 @@ impl Redactor<'_> {
             "FStringMiddle" | "TStringMiddle" => "s".to_string(),
             "Int" | "Float" | "Complex" => masked_number(&kind, text),
             // `!r`, `!s` and `!a` are syntax, not names.
-            "Name" if self.previous_kind(index, floor) == "Exclamation" => text.to_string(),
-            "Name" if self.in_import => {
+            "Identifier" if self.previous_kind(index, floor) == "Exclamation" => text.to_string(),
+            "Identifier" if self.in_import => {
                 self.namer.imported.insert(text.to_string());
                 text.to_string()
             }
-            "Name" => self.redact_name_token(floor, ceil, depth, index, text),
+            "Identifier" => self.redact_name_token(floor, ceil, depth, index, text),
             other if copies_verbatim(other) => text.to_string(),
             other => {
                 // Anything not known to be syntax could carry data, so nothing is shown.
@@ -364,7 +364,7 @@ pub(super) fn names_in(source: &str, tokens: &[Tok], start: usize, end: usize) -
     let last = tokens.partition_point(|t| t.start < end);
     tokens[first..last]
         .iter()
-        .filter(|t| t.kind == "Name")
+        .filter(|t| t.kind == "Identifier")
         .map(|t| source[t.start..t.end].to_string())
         .collect()
 }
@@ -380,7 +380,7 @@ pub(super) fn callee_names(
     let last = tokens.partition_point(|t| t.start < end);
     let mut names = BTreeSet::new();
     for pair in tokens[first..last].windows(2) {
-        if pair[0].kind == "Name" && pair[1].kind == "Lpar" {
+        if pair[0].kind == "Identifier" && pair[1].kind == "Lpar" {
             names.insert(source[pair[0].start..pair[0].end].to_string());
         }
     }

@@ -4,12 +4,12 @@ version = "0.1.0"
 description = "Comparison of pandas-stubs vs typedframes type checking"
 requires-python = ">=3.11"
 dependencies = [
-    "mypy>=2.4.0",
-    "pandas>=3.1.0",
-    "pandas-stubs>=3.0.5.260914",
+    "mypy>=2.4.1",
+    "pandas>=3.1.1",
+    "pandas-stubs>=3.1.0.261029",
 ]
 
 [dependency-groups]
 dev = [
-    "typedframes[mypy]>=0.9.0",
+    "typedframes[mypy]>=0.15.2",
 ]

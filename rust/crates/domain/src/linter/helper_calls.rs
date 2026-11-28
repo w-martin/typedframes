@@ -245,8 +245,7 @@ impl Linter {
             .args
             .get(forwarded_from..)
             .unwrap_or_default()
-            .to_vec()
-            .into_boxed_slice();
+            .into();
         inner.arguments.keywords = Default::default();
         unwrapped.value = Box::new(Expr::Call(inner));
         Some(unwrapped)

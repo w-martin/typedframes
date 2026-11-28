@@ -4,15 +4,15 @@ version = "0.1.0"
 description = "Runnable typedframes example: SQL column inference against AWS Athena"
 requires-python = ">=3.11"
 dependencies = [
-    "pyathena>=4.2.1",
-    "pandas>=3.1.0",
-    "boto3>=1.43.118",
+    "pyathena>=4.3.0",
+    "pandas>=3.1.1",
+    "boto3>=1.44.13",
 ]
 
 [dependency-groups]
 dev = [
     "typedframes[mypy]",
-    "moto[athena,s3]>=5.2.4",
+    "moto[athena,s3]>=5.2.6",
 ]
 
 [tool.uv.sources]
@@ -24,6 +24,6 @@ enabled = true
 [tool.uv]
 # Security floors for transitive dependencies (Dependabot advisories).
 constraint-dependencies = [
-    "certifi>=2026.10.18",
+    "certifi>=2026.11.20",
     "werkzeug>=3.1.9",
 ]

@@ -192,9 +192,8 @@ pub(crate) fn scan_expr_for_contract(
             scan_expr_for_contract(tainted, &unary.operand, direct, delegates);
         }
         Expr::Compare(compare) => {
-            scan_expr_for_contract(tainted, &compare.left, direct, delegates);
-            for comp in compare.comparators.iter() {
-                scan_expr_for_contract(tainted, comp, direct, delegates);
+            for operand in compare.operands.iter() {
+                scan_expr_for_contract(tainted, operand, direct, delegates);
             }
         }
         Expr::List(list) => {

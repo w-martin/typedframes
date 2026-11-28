@@ -4,11 +4,11 @@ version = "0.1.0"
 description = "Add your description here"
 requires-python = ">=3.11"
 dependencies = [
-    "mypy>=2.4.0",
+    "mypy>=2.4.1",
     "pandas>=2.2.3",
-    "polars>=2.0.0",
+    "polars>=2.2.0",
     "strictly-typed-pandas>=0.3.7",
-    "typedframes[mypy]>=0.9.0",
+    "typedframes[mypy]>=0.15.2",
 ]
 
 [tool.typedframes]

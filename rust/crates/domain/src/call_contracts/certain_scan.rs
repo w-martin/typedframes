@@ -213,9 +213,8 @@ impl CertainScan {
                 }
             }
             Expr::Compare(c) => {
-                self.expr(&c.left);
-                for comparator in c.comparators.iter() {
-                    self.expr(comparator);
+                for operand in c.operands.iter() {
+                    self.expr(operand);
                 }
             }
             Expr::If(e) => self.expr(&e.test),

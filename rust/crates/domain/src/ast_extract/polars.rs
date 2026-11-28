@@ -252,13 +252,11 @@ pub(crate) fn collect_pl_col_names(expr: &Expr) -> Vec<String> {
         }
         Expr::List(list) => list.elts.iter().flat_map(collect_pl_col_names).collect(),
         Expr::Tuple(tuple) => tuple.elts.iter().flat_map(collect_pl_col_names).collect(),
-        Expr::Compare(compare) => {
-            let mut names = collect_pl_col_names(&compare.left);
-            for comp in compare.comparators.iter() {
-                names.extend(collect_pl_col_names(comp));
-            }
-            names
-        }
+        Expr::Compare(compare) => compare
+            .operands
+            .iter()
+            .flat_map(collect_pl_col_names)
+            .collect(),
         Expr::BinOp(binop) => {
             let mut names = collect_pl_col_names(&binop.left);
             names.extend(collect_pl_col_names(&binop.right));

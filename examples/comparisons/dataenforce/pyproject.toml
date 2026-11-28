@@ -5,12 +5,12 @@ description = "Comparison example between dataenforce and typedframes"
 requires-python = ">=3.11"
 dependencies = [
     "dataenforce>=0.1.2",
-    "mypy>=2.4.0",
-    "pandas>=3.1.0",
+    "mypy>=2.4.1",
+    "pandas>=3.1.1",
 ]
 
 [dependency-groups]
 dev = [
-    "pandas-stubs>=3.0.5.260914",
-    "typedframes[mypy]>=0.9.0",
+    "pandas-stubs>=3.1.0.261029",
+    "typedframes[mypy]>=0.15.2",
 ]

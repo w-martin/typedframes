@@ -721,26 +721,29 @@ plus the requested features, so both halves get checked normally. See
 Fast feedback reduces development time. The typedframes Rust binary provides near-instant column checking.
 
 **Benchmark results** (median of 5 runs ± one standard deviation, 3 warmup, caches cleared between runs):
-*2026-11-26 · Darwin 27.2.0 · arm · CPython 3.15.0 · 64GiB RAM · Great Expectations pinned @ 1.23.2*
+*2026-11-28 · Darwin 27.2.0 · arm · CPython 3.15.0 · 64GiB RAM · Great Expectations pinned @ 1.23.2*
 
 | Tool | Version | What it does | typedframes (12 files) | great_expectations (494 files) |
 |------|---------|--------------|------------------------|--------------------------------|
-| typedframes | 0.15.2 | DataFrame column checker | 12.8 ± 0.2 ms | 109.7 ± 0.3 ms |
-| ruff | 0.17.3 | Linter (no type checking) | 18.8 ± 1.0 ms | 220.9 ± 3.0 ms |
-| ty | 0.0.95 | Type checker | 46.6 ± 1.1 ms | 776.8 ± 13.5 ms |
-| pyrefly | 1.4.0 | Type checker | 105.4 ± 13.7 ms | 277.2 ± 17.0 ms |
-| mypy | 2.4.1 | Type checker (no plugin) | 1.89 ± 0.12 s | 3.13 ± 0.02 s |
-| mypy + typedframes | 2.4.1 | Type checker + column checker | 1.92 ± 0.01 s | 3.39 ± 0.01 s |
-| pyright | 1.1.414 | Type checker | 695.6 ± 7.7 ms | 3.99 ± 0.03 s |
+| typedframes | 0.15.3 | DataFrame column checker | 19.3 ± 0.3 ms | 112.5 ± 1.1 ms |
+| ruff | 0.17.6 | Linter (no type checking) | 24.0 ± 0.4 ms | 216.7 ± 2.8 ms |
+| ty | 0.0.112 | Type checker | 47.5 ± 1.7 ms | 118.2 ± 4.8 ms |
+| pyrefly | 1.5.0 | Type checker | 94.2 ± 0.9 ms | 249.5 ± 26.1 ms |
+| mypy | 2.4.1 | Type checker (no plugin) | 1.88 ± 0.12 s | 3.18 ± 0.03 s |
+| mypy + typedframes | 2.4.1 | Type checker + column checker | 1.90 ± 0.01 s | 3.39 ± 0.09 s |
+| pyright | 1.1.414 | Type checker | 687.1 ± 5.6 ms | 3.95 ± 0.04 s |
 
 *Run `uv run python benchmarks/benchmark_checkers.py` to reproduce.*
+
+*pyrefly runs with no `pyrefly.toml`, so it uses its `basic` preset. That preset still runs DataFrame inference
+but reports no DataFrame errors; those need `preset = "default"` or stricter.*
 
 The typedframes binary resolves column names within a file and, when a project index is present, across files too.
 Run `typedframes check src/` to build the index automatically and catch errors like `df = load_users(); df["typo"]`
 even when `load_users` is defined in another module. Checking a single file
 (`typedframes check src/pipeline.py`) builds a smaller index from that file's own imports instead of walking the whole
 project, so it still resolves `load_users` without paying for files it never references. Pass `--no-index` to skip the
-index entirely and check each file in isolation. Full type checkers (mypy, pyright, ty) analyze all Python types across
+index entirely and check each file in isolation. Full type checkers (mypy, pyright, ty, pyrefly) analyze all Python types across
 your entire codebase. Use both: the binary for fast iteration, mypy for comprehensive checking.
 
 The standalone checker is built with [`ruff_python_parser`](https://github.com/astral-sh/ruff) for Python AST
@@ -974,32 +977,34 @@ See [`examples/features/schema_algebra_example.py`](examples/features/schema_alg
 Comprehensive comparison of pandas/DataFrame typing and validation tools. **typedframes focuses on static analysis**
 —catching errors at lint-time before your code runs.
 
-| Feature                         | typedframes            | Pandera     | Great Expectations | strictly_typed_pandas | pandas-stubs | dataenforce | pandas-type-checks | StaticFrame      | narwhals | dataframely      | patito           |
-|---------------------------------|------------------------|-------------|--------------------|-----------------------|--------------|-------------|--------------------|------------------|----------|------------------|------------------|
-| **Version tested**              | 0.12.0                 | 0.34.1      | 1.23.2             | 0.3.7                 | 3.0.5.260914 | 0.1.2       | 1.1.3              | 5.1.1            | 2.26.0   | 3.1.2            | 0.8.6            |
+| Feature                         | typedframes            | Pandera     | Great Expectations | strictly_typed_pandas | pandas-stubs | dataenforce | pandas-type-checks | StaticFrame      | narwhals | dataframely      | patito           | pyrefly            |
+|---------------------------------|------------------------|-------------|--------------------|-----------------------|--------------|-------------|--------------------|------------------|----------|------------------|------------------|--------------------|
+| **Version tested**              | 0.15.3                 | 0.34.1      | 1.23.2             | 0.3.7                 | 3.0.5.260914 | 0.1.2       | 1.1.3              | 5.1.1            | 2.26.0   | 3.1.2            | 0.8.6            | 1.5.0              |
 | **Analysis Type**               |
-| When errors are caught          | **Static (lint-time)** | Runtime     | Runtime            | Runtime               | Static       | Runtime     | Runtime            | Runtime          | Runtime  | Runtime          | Runtime          |
+| When errors are caught          | **Static (lint-time)** | Runtime     | Runtime            | Runtime               | Static       | Runtime     | Runtime            | Runtime          | Runtime  | Runtime          | Runtime          | Static             |
 | **Static Analysis (our focus)** |
-| Mypy plugin                     | ✅ Yes                  | ⚠️ Limited  | ❌ No               | ❌ No                  | ✅ Yes        | ❌ No        | ❌ No               | ⚠️ Basic         | ❌ No     | ❌ No             | ❌ No             |
-| Standalone checker              | ✅ Rust (ms-scale)      | ❌ No        | ❌ No               | ❌ No                  | ❌ No         | ❌ No        | ❌ No               | ❌ No             | ❌ No     | ❌ No             | ❌ No             |
-| Column name checking            | ✅ Yes                  | ⚠️ Limited  | ❌ No               | ❌ No                  | ❌ No         | ❌ No        | ❌ No               | ❌ No             | ❌ No     | ❌ No             | ❌ No             |
-| Column type checking            | ✅ Yes                  | ⚠️ Limited  | ❌ No               | ❌ No                  | ❌ No         | ❌ No        | ❌ No               | ❌ No             | ❌ No     | ❌ No             | ❌ No             |
-| Typo suggestions                | ✅ Yes                  | ❌ No        | ❌ No               | ❌ No                  | ❌ No         | ❌ No        | ❌ No               | ❌ No             | ❌ No     | ❌ No             | ❌ No             |
-| Coverage gate (`--coverage-fail-under`)  | ✅ Yes                  | ❌ No        | ❌ No               | ❌ No                  | ❌ No         | ❌ No        | ❌ No               | ❌ No             | ❌ No     | ❌ No             | ❌ No             |
+| Mypy plugin                     | ✅ Yes                  | ⚠️ Limited  | ❌ No               | ❌ No                  | ✅ Yes        | ❌ No        | ❌ No               | ⚠️ Basic         | ❌ No     | ❌ No             | ❌ No             | ❌ No               |
+| Standalone checker              | ✅ Rust (ms-scale)      | ❌ No        | ❌ No               | ❌ No                  | ❌ No         | ❌ No        | ❌ No               | ❌ No             | ❌ No     | ❌ No             | ❌ No             | ✅ Type checker     |
+| Column name checking            | ✅ Yes                  | ⚠️ Limited  | ❌ No               | ❌ No                  | ❌ No         | ❌ No        | ❌ No               | ❌ No             | ❌ No     | ❌ No             | ❌ No             | ⚠️ Polars/Narwhals |
+| Column type checking            | ❌ No¹                  | ⚠️ Limited  | ❌ No               | ❌ No                  | ❌ No         | ❌ No        | ❌ No               | ❌ No             | ❌ No     | ❌ No             | ❌ No             | ⚠️ Polars/Narwhals |
+| Typo suggestions                | ✅ Yes                  | ❌ No        | ❌ No               | ❌ No                  | ❌ No         | ❌ No        | ❌ No               | ❌ No             | ❌ No     | ❌ No             | ❌ No             | ❌ No               |
+| Coverage gate (`--coverage-fail-under`)  | ✅ Yes                  | ❌ No        | ❌ No               | ❌ No                  | ❌ No         | ❌ No        | ❌ No               | ❌ No             | ❌ No     | ❌ No             | ❌ No             | ❌ No               |
 | **Runtime Validation**          |
-| Data validation                 | ❌ No                   | ✅ Excellent | ✅ Excellent        | ✅ typeguard           | ❌ No         | ✅ Yes       | ✅ Yes              | ✅ Yes            | ❌ No     | ✅ Yes            | ✅ Yes            |
-| Value constraints               | ❌ No                   | ✅ Yes       | ✅ Excellent        | ❌ No                  | ❌ No         | ❌ No        | ❌ No               | ✅ Yes            | ❌ No     | ✅ Yes            | ✅ Yes            |
+| Data validation                 | ❌ No                   | ✅ Excellent | ✅ Excellent        | ✅ typeguard           | ❌ No         | ✅ Yes       | ✅ Yes              | ✅ Yes            | ❌ No     | ✅ Yes            | ✅ Yes            | ❌ No               |
+| Value constraints               | ❌ No                   | ✅ Yes       | ✅ Excellent        | ❌ No                  | ❌ No         | ❌ No        | ❌ No               | ✅ Yes            | ❌ No     | ✅ Yes            | ✅ Yes            | ❌ No               |
 | **Schema Features**             |
-| Column grouping                 | ✅ ColumnGroup          | ❌ No        | ❌ No               | ❌ No                  | ❌ No         | ❌ No        | ❌ No               | ❌ No             | ❌ No     | ❌ No             | ❌ No             |
-| Regex column matching           | ✅ Yes                  | ❌ No        | ❌ No               | ❌ No                  | ❌ No         | ❌ No        | ❌ No               | ❌ No             | ❌ No     | ❌ No             | ❌ No             |
+| Column grouping                 | ✅ ColumnGroup          | ❌ No        | ❌ No               | ❌ No                  | ❌ No         | ❌ No        | ❌ No               | ❌ No             | ❌ No     | ❌ No             | ❌ No             | ❌ No               |
+| Regex column matching           | ✅ Yes                  | ❌ No        | ❌ No               | ❌ No                  | ❌ No         | ❌ No        | ❌ No               | ❌ No             | ❌ No     | ❌ No             | ❌ No             | ❌ No               |
 | **Backend Support**             |
-| Pandas                          | ✅ Yes                  | ✅ Yes       | ✅ Yes              | ✅ Yes                 | ✅ Yes        | ✅ Yes       | ✅ Yes              | ❌ Own            | ✅ Yes    | ❌ No             | ⚠️ Limited        |
-| Polars                          | ✅ Yes                  | ✅ Yes       | ❌ No               | ❌ No                  | ❌ No         | ❌ No        | ❌ No               | ❌ Own            | ✅ Yes    | ✅ Yes (only)     | ✅ Yes            |
-| DuckDB, cuDF, etc.              | ❌ No                   | ❌ No        | ✅ Spark, SQL       | ❌ No                  | ❌ No         | ❌ No        | ❌ No               | ❌ No             | ✅ Yes    | ❌ No             | ❌ No             |
+| Pandas                          | ✅ Yes                  | ✅ Yes       | ✅ Yes              | ✅ Yes                 | ✅ Yes        | ✅ Yes       | ✅ Yes              | ❌ Own            | ✅ Yes    | ❌ No             | ⚠️ Limited        | ⚠️ Inference only  |
+| Polars                          | ✅ Yes                  | ✅ Yes       | ❌ No               | ❌ No                  | ❌ No         | ❌ No        | ❌ No               | ❌ Own            | ✅ Yes    | ✅ Yes (only)     | ✅ Yes            | ✅ Yes              |
+| DuckDB, cuDF, etc.              | ❌ No                   | ❌ No        | ✅ Spark, SQL       | ❌ No                  | ❌ No         | ❌ No        | ❌ No               | ❌ No             | ✅ Yes    | ❌ No             | ❌ No             | ⚠️ Via Narwhals    |
 | **Project Status (Oct 2026)**   |
-| Active development              | ✅ Yes                  | ✅ Yes       | ✅ Yes              | ⚠️ Low                | ✅ Yes        | ❌ Inactive  | ⚠️ Low             | ✅ Yes            | ✅ Yes    | ✅ Yes            | ✅ Yes            |
+| Active development              | ✅ Yes                  | ✅ Yes       | ✅ Yes              | ⚠️ Low                | ✅ Yes        | ❌ Inactive  | ⚠️ Low             | ✅ Yes            | ✅ Yes    | ✅ Yes            | ✅ Yes            | ✅ Yes              |
 
 **Legend:** ✅ Full support | ⚠️ Limited/Partial | ❌ Not supported
+
+¹ typedframes checks column names only; dtypes are not checked.
 
 ### Tool Descriptions
 
@@ -1050,19 +1055,23 @@ Comprehensive comparison of pandas/DataFrame typing and validation tools. **type
   class. Polars is the primary backend; pandas is supported but works by converting to Polars via PyArrow (an
   undeclared dependency). No static analysis or standalone checker.
 
-### Type Checkers (Not DataFrame-Specific)
+### Type Checkers
 
-These are general Python type checkers. They don't validate DataFrame column names, but they can be used alongside
-typedframes for comprehensive type checking:
+These are general Python type checkers, used alongside typedframes. mypy, ty and pyright don't validate DataFrame
+column names; pyrefly checks Polars and Narwhals columns, as described below:
 
-- **[mypy](https://mypy-lang.org/)** (v2.4.0): The original Python type checker. typedframes provides a mypy plugin for
+- **[mypy](https://mypy-lang.org/)** (v2.4.1): The original Python type checker. typedframes provides a mypy plugin for
   column checking. See [performance benchmarks](#static-analysis-performance).
 
-- **[ty](https://github.com/astral-sh/ty)** (v0.0.84, Astral): New Rust-based type checker, faster than mypy on
+- **[ty](https://github.com/astral-sh/ty)** (v0.0.112, Astral): New Rust-based type checker, faster than mypy on
   large codebases. Does not support mypy plugins—use typedframes standalone checker.
 
-- **[pyrefly](https://pyrefly.org/)** (v1.3.2, Meta): Rust-based type checker from Meta, replacement for Pyre. Fast,
-  but no DataFrame column checking.
+- **[pyrefly](https://pyrefly.org/)** (v1.5.0, Meta): Rust-based type checker from Meta, replacement for Pyre. Has
+  [experimental DataFrame checking](https://pyrefly.org/en/docs/dataframes/) for Polars and Narwhals: column names and
+  dtypes, through common operations, against its own `Annotated` schema classes. It infers pandas columns but never
+  reports an unknown pandas column. Its DataFrame errors need `preset = "default"` or stricter (with no
+  `pyrefly.toml` it uses `basic`). It does not read `BaseSchema` classes, so typedframes is what checks pandas code and
+  `BaseSchema`-annotated frames.
 
 - **[pyright](https://github.com/microsoft/pyright)** (v1.1.414, Microsoft): Type checker powering Pylance/VSCode. No
   mypy plugin support—use typedframes standalone checker.
@@ -1084,6 +1093,7 @@ These tools serve different purposes:
 | Runtime data validation                              | Pandera                             |
 | Both static + runtime                                | typedframes + `to_pandera_schema()` |
 | Cross-library portability (write once, run anywhere) | narwhals                            |
+| Polars or Narwhals code that wants dtype-level checks inside a type checker | pyrefly (`preset = "default"`), with typedframes for pandas, SQL loads and the coverage gate |
 | Data quality monitoring / pipeline validation        | Great Expectations                  |
 | Immutable DataFrames from scratch                    | StaticFrame                         |
 | Pandas API type hints only                           | pandas-stubs                        |
@@ -1254,9 +1264,11 @@ Pandera for runtime validation. See [Pandera Integration](#pandera-integration).
 A: No. You can use just the mypy plugin, just the standalone checker, or both. They catch the same errors.
 
 **Q: What works without any plugin?**
-A: Any type checker (mypy, pyright, ty) understands `Annotated[pd.DataFrame, Schema]` as a plain `pd.DataFrame` —
-no plugin or stubs needed for basic type checking. Column *name* validation (catching typos like `df["revnue"]` in
-string-based access) still requires the standalone checker or mypy plugin.
+A: Any type checker (mypy, pyright, ty, pyrefly) understands `Annotated[pd.DataFrame, Schema]` as a plain
+`pd.DataFrame` — no plugin or stubs needed for basic type checking. Column *name* validation on these frames (catching
+typos like `df["revnue"]` in string-based access) still requires the standalone checker or mypy plugin. pyrefly also
+reads its own `Annotated` schema classes (plain classes such as `station: pl.String`) on Polars frames, but sees a
+`BaseSchema` annotation as a plain DataFrame like every other type checker.
 
 **Q: What about pyright/pylance users?**
 A: The mypy plugin doesn't work with pyright. Use the standalone checker (`typedframes check`) for column name

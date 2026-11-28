@@ -29,3 +29,10 @@
 - Never add future work, roadmap items, or collaboration suggestions without user approval
 - Never add "Contributing" sections or invitations for external contributions
 - Check with user before suggesting any planned features or improvements
+- After changing what typedframes can do (a new or removed check, diagnostic, CLI flag, backend or
+  inference source), update README.md in the same change, so it describes shipped behaviour only
+- After changing the comparison or a competitor tool (a version bump in `uv.lock`, a new tool, or a
+  change in what a tool checks), update the README's Comparison section (feature matrix, tool
+  descriptions, type checkers, "When to Use What") and re-run
+  `uv run python benchmarks/benchmark_checkers.py --update-readme` in the same change; verify each
+  competitor claim by running the tool, not from memory

@@ -10,6 +10,19 @@ impl Linter {
             return;
         };
         let Some(callers) = index.call_usage.get(name) else {
+            // Say why, so a report shows what about the callers kept the frame wide.
+            let why = index
+                .callers_blocked
+                .get(name)
+                .filter(|_| index.callers_scanned)
+                .map(|why| why.describe());
+            for returned in usage
+                .other_uses
+                .iter_mut()
+                .filter(|u| u.description == "returned")
+            {
+                returned.callee = why;
+            }
             return;
         };
         let blockers: Vec<&column_usage::OtherUse> = usage

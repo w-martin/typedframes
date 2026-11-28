@@ -116,6 +116,13 @@ impl Linter {
             let Some(entry) = index.files.get(&resolved_str) else {
                 continue;
             };
+            for alias in &import_from.names {
+                let local = alias.asname.as_ref().unwrap_or(&alias.name);
+                self.imported_module_files.insert(
+                    local.to_string(),
+                    (resolved_str.clone(), alias.name.to_string()),
+                );
+            }
             // Use the full resolved path (not just the basename) so error messages
             // contain an openable `file:line` reference regardless of cwd.
             if let ControlFlow::Break(_) = self.load_from_import(

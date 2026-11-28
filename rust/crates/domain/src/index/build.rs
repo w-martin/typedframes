@@ -328,10 +328,10 @@ pub(crate) fn finalise_index(
         entry.class_method_names = HashMap::new();
         entry.protocol_classes = Vec::new();
     }
-    let call_usage = if with_callers {
+    let (call_usage, callers_blocked) = if with_callers {
         resolve_call_usage(fs, &files)
     } else {
-        HashMap::new()
+        (HashMap::new(), HashMap::new())
     };
     ProjectIndex {
         version: 1,
@@ -342,6 +342,8 @@ pub(crate) fn finalise_index(
         resolved_governed: governed.resolved_governed,
         called_functions,
         call_usage,
+        callers_blocked,
+        callers_scanned: with_callers,
         method_agreement,
         overridden,
         exports_memo: ExportsMemo::default(),

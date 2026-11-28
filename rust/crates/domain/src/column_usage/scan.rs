@@ -204,6 +204,18 @@ impl UsageScan<'_> {
                 .helpers
                 .usage_of(f)
                 .map(|summaries| (f.id.to_string(), summaries)),
+            Expr::Attribute(a) if a.attr.as_str() == "validate" => {
+                let Expr::Name(receiver) = &*a.value else {
+                    return None;
+                };
+                let columns = self.helpers.validation_columns(receiver)?;
+                let check_obj = ParamUsage {
+                    position: 0,
+                    name: "check_obj".to_string(),
+                    accesses: columns.into_iter().map(|c| (c, false)).collect(),
+                };
+                Some((format!("{}.validate", receiver.id), vec![check_obj]))
+            }
             Expr::Attribute(a) if matches!(&*a.value, Expr::Name(n) if n.id.as_str() == "self") => {
                 self.helpers
                     .method_usage_of(a.attr.as_str())

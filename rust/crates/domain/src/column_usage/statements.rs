@@ -1,6 +1,26 @@
 use super::*;
 
 impl UsageScan<'_> {
+    fn visit_return(&mut self, at: TextSize, value: Option<&Expr>) {
+        match value {
+            Some(value) if self.is_tainted(value) => {
+                self.record_other(at, "returned", Consumption::Unknown)
+            }
+            // Callers unpack it, which returned-frame narrowing doesn't follow.
+            Some(Expr::Tuple(tuple)) if tuple.elts.iter().any(|e| self.is_tainted(e)) => {
+                for element in &tuple.elts {
+                    if self.is_tainted(element) {
+                        self.record_other(at, "returned in a tuple", Consumption::Unknown);
+                    } else {
+                        self.visit_expr(element);
+                    }
+                }
+            }
+            Some(value) => self.visit_expr(value),
+            None => {}
+        }
+    }
+
     pub(super) fn visit_stmt(&mut self, stmt: &Stmt) {
         let at = stmt.range().start();
         match stmt {
@@ -18,13 +38,7 @@ impl UsageScan<'_> {
             Stmt::ClassDef(c) => {
                 self.visit_class_def(c);
             }
-            Stmt::Return(ret) => match &ret.value {
-                Some(value) if self.is_tainted(value) => {
-                    self.record_other(at, "returned", Consumption::Unknown)
-                }
-                Some(value) => self.visit_expr(value),
-                None => {}
-            },
+            Stmt::Return(ret) => self.visit_return(at, ret.value.as_deref()),
             Stmt::Expr(expr_stmt) if self.inplace_literal_rename(&expr_stmt.value) => {}
             Stmt::Expr(expr_stmt) => match self.display_only_use(&expr_stmt.value) {
                 Some(name) => {

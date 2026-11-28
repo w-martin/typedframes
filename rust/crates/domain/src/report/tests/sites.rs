@@ -149,10 +149,20 @@ fn test_should_mask_backticked_code_holding_a_user_name_string_or_number() {
     assert_eq!(mask("`clean()` (line 3)"), "`_` (line N)");
     assert_eq!(mask("callers of `load`"), "callers of `_`");
     assert_eq!(mask("`keep()`"), "`_`");
-    assert_eq!(mask("`self.revenue_store`"), "`_`");
     assert_eq!(mask("`df['price']`"), "`_`");
     assert_eq!(mask("`.iloc[5]`"), "`_`");
-    assert_eq!(mask("`.agg(revenue=None)`"), "`_`");
+}
+
+#[test]
+fn test_should_mask_only_the_user_names_in_backticked_code() {
+    assert_eq!(
+        mask("passed to `v6.merge()`, a method of another object"),
+        "passed to `_.merge()`, a method of another object"
+    );
+    assert_eq!(mask("`self.revenue_store`"), "`self._`");
+    assert_eq!(mask("`.agg(revenue=None)`"), "`.agg(_=None)`");
+    assert_eq!(mask("`schema.validate_members()`"), "`_`");
+    assert_eq!(mask("`rows`"), "`_`");
 }
 
 #[test]
@@ -216,4 +226,26 @@ fn test_should_return_nothing_for_a_name_the_file_does_not_have() {
 
     // act / assert
     assert!(report_for(source, &linter, "no-such").is_none());
+}
+
+#[test]
+fn test_should_match_a_snippet_whose_reason_lacks_why_the_callers_say_nothing() {
+    // arrange
+    let real = Verdict {
+        outcome: "withheld",
+        kind: None,
+        tier: None,
+        reason: format!(
+            "can't see everything done with it: returned, {} (line N)",
+            crate::index::CallersBlocked::NoCalls.describe()
+        ),
+        notes: Vec::new(),
+    };
+    let snippet = Verdict {
+        reason: "can't see everything done with it: returned (line N)".to_string(),
+        ..real.clone()
+    };
+
+    // act / assert
+    assert!(same_verdict(&real, &snippet));
 }

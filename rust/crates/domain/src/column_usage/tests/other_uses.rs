@@ -33,6 +33,16 @@ fn test_should_record_being_returned_as_an_other_use() {
 }
 
 #[test]
+fn test_should_say_when_the_frame_is_returned_inside_a_tuple() {
+    let u = usage("if flag:\n    return df, df[\"a\"].max()\n");
+    assert_eq!(
+        others(&u),
+        vec![("returned in a tuple", true, Consumption::Unknown)]
+    );
+    assert_eq!(u.accesses.len(), 1);
+}
+
+#[test]
 fn test_should_record_a_direct_iteration_as_an_other_use() {
     // arrange / act: the iterable itself is evaluated once, unconditionally, the
     // moment the `for` statement runs -- the LOOP BODY is what's conditional

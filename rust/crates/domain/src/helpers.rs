@@ -31,6 +31,7 @@ pub(crate) struct FileHelpers<'a> {
     methods: HashMap<String, Option<&'a ast::StmtFunctionDef>>,
     memo: RefCell<HashMap<TextSize, Option<Vec<ParamUsage>>>>,
     active: RefCell<HashSet<TextSize>>,
+    schemas: Option<&'a HashMap<String, Vec<String>>>,
 }
 
 fn collect_methods<'a>(
@@ -63,7 +64,14 @@ impl<'a> FileHelpers<'a> {
             methods: HashMap::new(),
             memo: RefCell::new(HashMap::new()),
             active: RefCell::new(HashSet::new()),
+            schemas: None,
         }
+    }
+
+    /// Also resolves `Schema.validate(df)` against the file's known schemas.
+    pub(crate) fn with_schemas(mut self, schemas: &'a HashMap<String, Vec<String>>) -> Self {
+        self.schemas = Some(schemas);
+        self
     }
 
     /// Also resolves `self.<method>(...)` calls to the methods of `module`'s classes.
@@ -178,6 +186,10 @@ impl HelperResolver for FileHelpers<'_> {
             }
             _ => None,
         }
+    }
+
+    fn validation_columns(&self, receiver: &ast::ExprName) -> Option<Vec<String>> {
+        self.schemas?.get(receiver.id.as_str()).cloned()
     }
 
     fn usage_of(&self, callee: &ast::ExprName) -> Option<Vec<ParamUsage>> {

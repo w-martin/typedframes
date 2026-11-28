@@ -87,6 +87,12 @@ pub(crate) trait HelperResolver {
     fn callee_class(&self, _func: &Expr) -> Option<&'static str> {
         None
     }
+
+    /// The columns of the schema `receiver` names, when `receiver.validate(df)` is a pandera
+    /// validation: it reads those columns of `df` and hands back a frame typed by them.
+    fn validation_columns(&self, _receiver: &ast::ExprName) -> Option<Vec<String>> {
+        None
+    }
 }
 
 /// A resolver that knows no function: every call is an unknown use.
@@ -131,8 +137,9 @@ pub struct OtherUse {
     /// See `ColumnAccess::line`.
     #[serde(skip)]
     pub(crate) line: usize,
-    /// For a frame passed to a call the checker can't follow: what kind of callee it is,
-    /// in words that name nothing from the user's code.
+    /// For a frame passed to a call the checker can't follow: what kind of callee it is; for a
+    /// returned frame, why its callers say nothing. In words that name nothing from the
+    /// user's code.
     #[serde(skip)]
     pub(crate) callee: Option<&'static str>,
 }

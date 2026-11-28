@@ -102,6 +102,7 @@ impl Linter {
                 self.register_schema_class(class_def, &mut registration_errors);
             }
         }
+        self.register_dataframe_schemas(&module.body);
         let mut df_usage_collector = DataFrameShapedUsageCollector {
             names: std::collections::HashSet::new(),
         };

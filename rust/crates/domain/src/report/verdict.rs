@@ -1,17 +1,21 @@
 use super::*;
 
-// Whether backticked code in a reason may stay as written: every name in it is one a snippet
-// keeps in the same position, and it holds no string or number that could be data.
-fn keeps_code(code: &str) -> bool {
+// Backticked code from a reason with each name a snippet would rename replaced by `_`, by
+// the snippet's own rules for where the name stands. `None` when the code holds a string or
+// number, which could be data, or when no name in it would stay.
+fn masked_code(code: &str) -> Option<String> {
     let chars: Vec<char> = code.chars().collect();
     let next_solid = |from: usize| (from..chars.len()).find(|&j| !chars[j].is_whitespace());
+    let mut out = String::with_capacity(code.len());
+    let mut kept_any = false;
     let mut i = 0;
     while i < chars.len() {
         let c = chars[i];
         if matches!(c, '\'' | '"') || c.is_ascii_digit() {
-            return false;
+            return None;
         }
         if !(c.is_alphabetic() || c == '_') {
+            out.push(c);
             i += 1;
             continue;
         }
@@ -20,28 +24,38 @@ fn keeps_code(code: &str) -> bool {
             i += 1;
         }
         let name: String = chars[start..i].iter().collect();
-        let before = chars[..start].iter().rev().find(|c| !c.is_whitespace());
-        let after = next_solid(i);
-        // As the snippet renames: a library member stays after a dot and a library keyword
-        // before `=`, but a bare name or call (`load`, `keep()`) is taken to be the user's.
-        let library = if before == Some(&'.') {
-            keeps_library_name(&name, 'a')
-        } else if after.is_some_and(|j| chars[j] == '=' && chars.get(j + 1) != Some(&'=')) {
-            keeps_library_name(&name, 'k')
+        if keeps_code_name(
+            &name,
+            chars[..start].iter().rev().find(|c| !c.is_whitespace()),
+            next_solid(i).map(|j| (chars[j], chars.get(j + 1).copied())),
+        ) {
+            out.push_str(&name);
+            kept_any = true;
         } else {
-            false
-        };
-        let constant = matches!(name.as_str(), "True" | "False" | "None");
-        if !(constant || library || keeps_name(&name)) {
-            return false;
+            out.push('_');
         }
     }
-    true
+    kept_any.then_some(out)
 }
 
-// Replaces quoted names, backticked names and numbers with placeholders. Backticked code
-// whose names are all library or Python names stays, so a reason still says which method
-// or call withheld the site.
+// As the snippet renames: a library or pandas/polars member stays after a dot and a library
+// keyword before `=`; a bare name or call (`load`, `keep()`) is taken to be the user's.
+fn keeps_code_name(name: &str, before: Option<&char>, after: Option<(char, Option<char>)>) -> bool {
+    let dotted = before == Some(&'.');
+    let keyword = after.is_some_and(|(c, next)| c == '=' && next != Some('='));
+    let library = if dotted {
+        keeps_library_name(name, 'a') || keeps_member_name(name)
+    } else if keyword {
+        keeps_library_name(name, 'k') || keeps_member_name(name)
+    } else {
+        false
+    };
+    matches!(name, "True" | "False" | "None") || library || keeps_name(name)
+}
+
+// Replaces quoted names, backticked names and numbers with placeholders. In backticked code
+// only the user's names are replaced, so a reason still says which method or call withheld
+// the site (`_.merge()`).
 pub(super) fn mask(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
@@ -59,9 +73,12 @@ pub(super) fn mask(text: &str) -> String {
                 }
                 inner.push(next);
             }
-            if closed && close == '`' && keeps_code(&inner) {
+            let masked = (closed && close == '`')
+                .then(|| masked_code(&inner))
+                .flatten();
+            if let Some(code) = masked {
                 out.push(close);
-                out.push_str(&inner);
+                out.push_str(&code);
                 out.push(close);
             } else if closed {
                 out.push(close);
@@ -165,11 +182,21 @@ fn without_count(reason: &str) -> &str {
     reason.strip_suffix(", and N more").unwrap_or(reason)
 }
 
+// A reason without why a returned frame's callers say nothing: a snippet is checked alone,
+// with no callers to see.
+fn without_callers(reason: &str) -> String {
+    crate::index::CallersBlocked::ALL
+        .iter()
+        .fold(reason.to_string(), |r, why| {
+            r.replace(&format!(", {}", why.describe()), "")
+        })
+}
+
 pub(super) fn same_verdict(a: &Verdict, b: &Verdict) -> bool {
     a.outcome == b.outcome
         && a.kind == b.kind
         && a.tier == b.tier
-        && without_count(&a.reason) == without_count(&b.reason)
+        && without_callers(without_count(&a.reason)) == without_callers(without_count(&b.reason))
 }
 
 /// Runs the snippet through the checker and confirms the site at `position` gets the

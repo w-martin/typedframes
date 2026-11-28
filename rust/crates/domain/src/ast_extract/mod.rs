@@ -12,11 +12,13 @@ use std::collections::HashMap;
 mod annotation;
 mod drop_rename;
 mod orm;
+mod pandera;
 mod polars;
 
 pub(crate) use annotation::*;
 pub(crate) use drop_rename::*;
 pub(crate) use orm::*;
+pub(crate) use pandera::*;
 pub(crate) use polars::*;
 
 pub(crate) fn is_schema_base(name: &str) -> bool {

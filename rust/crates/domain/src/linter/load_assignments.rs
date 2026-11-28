@@ -250,7 +250,7 @@ impl Linter {
         }
     }
 
-    fn register_load_columns(
+    pub(super) fn register_load_columns(
         &mut self,
         assign: &ruff_python_ast::StmtAssign,
         current_line: usize,

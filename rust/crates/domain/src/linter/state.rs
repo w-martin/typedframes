@@ -129,6 +129,12 @@ pub struct Linter {
     // Set once indexing reads a file other than the one being checked (a `.sql` file), so
     // a cached result for this file can't be trusted to track its own contents alone.
     pub(crate) read_external_file: std::cell::Cell<bool>,
+    // `.sql` files read for a SQL reference (see `sql_file_reference_text`), against
+    // `MAX_SQL_FILE_READS_PER_FILE`.
+    pub(super) sql_reference_reads: std::cell::Cell<u32>,
+    // Each name a `from module import name` brings in: the module's file and the imported
+    // name, so `name.attr` can be looked for as `attr.sql` beside it.
+    pub(super) imported_module_files: HashMap<String, (String, String)>,
     // The frame each unresolved schema leg descends from, and the frames already reported
     // as unverifiable: one `unverifiable-column` per frame, not one per use.
     pub(super) unresolved_root: HashMap<String, String>,

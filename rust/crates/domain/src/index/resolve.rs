@@ -188,20 +188,21 @@ pub(crate) fn resolve_called_functions(
 
 // Project-wide merge of what each file shows about the calls to every name (see
 // `call_usage`): a name is kept only when no file hides a use of it, at least one call
-// reads columns, and the project defines a function of that name. A file that can't be read
-// or parsed may hold calls this can't see, so then nothing is kept.
+// reads columns, and the project defines a function of that name; for any other function the
+// project defines, why not. A file that can't be read or parsed may hold calls this can't
+// see, so then nothing is kept.
 pub(crate) fn resolve_call_usage(
     fs: &dyn crate::ports::FileSystem,
     files: &HashMap<String, IndexEntry>,
-) -> HashMap<String, CallUsage> {
+) -> (HashMap<String, CallUsage>, HashMap<String, CallersBlocked>) {
     let mut modules = Vec::with_capacity(files.len());
     let mut defined: std::collections::HashSet<String> = std::collections::HashSet::new();
     for file_path in files.keys() {
         let Ok(source) = fs.read_to_string(Path::new(file_path)) else {
-            return HashMap::new();
+            return (HashMap::new(), HashMap::new());
         };
         let Ok(parsed) = parse_module(&source) else {
-            return HashMap::new();
+            return (HashMap::new(), HashMap::new());
         };
         let module = parsed.into_syntax();
         defined.extend(crate::call_usage::defined_names(&module));
@@ -213,24 +214,44 @@ pub(crate) fn resolve_call_usage(
             let total = merged.entry(name).or_default();
             total.calls += seen.calls;
             total.unknown |= seen.unknown;
+            total.handed_around |= seen.handed_around;
             total.columns.extend(seen.columns);
         }
     }
-    merged
-        .into_iter()
-        .filter(|(name, seen)| {
-            !seen.unknown && seen.calls > 0 && !seen.columns.is_empty() && defined.contains(name)
-        })
-        .map(|(name, seen)| {
-            (
-                name,
-                CallUsage {
-                    columns: seen.columns.into_iter().collect(),
-                    calls: seen.calls,
-                },
-            )
-        })
-        .collect()
+    let mut usage = HashMap::new();
+    let mut blocked = HashMap::new();
+    for name in &defined {
+        let Some(seen) = merged.remove(name) else {
+            blocked.insert(name.clone(), CallersBlocked::NoCalls);
+            continue;
+        };
+        let why = if seen.handed_around {
+            Some(CallersBlocked::HandedAround)
+        } else if seen.unknown {
+            Some(CallersBlocked::ResultUsedOtherwise)
+        } else if seen.calls == 0 {
+            Some(CallersBlocked::NoCalls)
+        } else if seen.columns.is_empty() {
+            Some(CallersBlocked::NoColumnRead)
+        } else {
+            None
+        };
+        match why {
+            Some(why) => {
+                blocked.insert(name.clone(), why);
+            }
+            None => {
+                usage.insert(
+                    name.clone(),
+                    CallUsage {
+                        columns: seen.columns.into_iter().collect(),
+                        calls: seen.calls,
+                    },
+                );
+            }
+        }
+    }
+    (usage, blocked)
 }
 
 // Resolve a `self.<attr>` origin (see `collect_self_attr_origins`) to the file that

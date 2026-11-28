@@ -423,6 +423,12 @@ pub(crate) fn run_report(args: &ReportArgs, out: &mut impl Write) -> io::Result<
             "Error: no untyped site or untracked frame is named {}",
             repr_str(&name)
         );
+        if args.path == Path::new(".") && Path::new(&name).exists() {
+            eprintln!(
+                "hint: {} is a path; to report every site under it, run `report --all {name}`",
+                repr_str(&name)
+            );
+        }
         return Ok(2);
     }
     if matches.len() > 1 {

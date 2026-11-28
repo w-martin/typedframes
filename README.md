@@ -8,7 +8,7 @@
 
 > ⚠️ **Project Status: Proof of Concept**
 >
-> `typedframes` (v0.15.2) is currently an experimental proof-of-concept. The core static analysis and mypy/Rust
+> `typedframes` (v0.15.3) is currently an experimental proof-of-concept. The core static analysis and mypy/Rust
 > integrations work, but expect rough edges. The codebase prioritizes demonstrating the viability of static DataFrame
 > column checking over production-grade stability.
 >
@@ -397,7 +397,8 @@ two functions, and frames whose columns are unknown are left alone.
 - [`examples/features/multi_file_with_schema/`](examples/features/multi_file_with_schema/) — same scenario with `BaseSchema`
   classes; the checker follows schemas across module boundaries via the project index.
 - SQL / data-warehouse column inference — the column set is inferred from a query's `SELECT` list instead of
-  `usecols=`/`columns=`, including tracing the query back through a single-assignment variable or a `.sql` file,
+  `usecols=`/`columns=`, including tracing the query back through a single-assignment variable, a `.sql` file, or a
+  query accessor (`repo.get(query.inference)` with `inference.sql` beside the imported `query`),
   and dialect-aware identifier case folding (`sql_dialect` in `pyproject.toml` — see [Project-level
   configuration](docs/api/cli.md#project-level-configuration)):
   [`examples/sql_connectors/snowflake/`](examples/sql_connectors/snowflake/), [`examples/sql_connectors/bigquery/`](examples/sql_connectors/bigquery/),
@@ -529,7 +530,7 @@ repos:
         name: typedframes check
         entry: typedframes check . --strict
         language: python
-        additional_dependencies: ["typedframes==0.15.2"]
+        additional_dependencies: ["typedframes==0.15.3"]
         types_or: [python, jupyter]
         pass_filenames: false
 ```
@@ -578,7 +579,7 @@ The action installs the PyPI wheel into a throwaway virtualenv and runs the chec
 | Input | Default | |
 |-------|---------|-|
 | `path` | `.` | File or directory to check |
-| `version` | `latest` | PyPI version to install, e.g. `"0.15.2"` |
+| `version` | `latest` | PyPI version to install, e.g. `"0.15.3"` |
 | `strict` | `true` | Fail the step on errors — `typedframes check` exits 0 without it |
 | `coverage-fail-under` | *(unset)* | Minimum DataFrame schema coverage, e.g. `"90"` |
 | `coverage-detail` | `summary` | Or `term-missing` for the per-file breakdown, `explain` to diagnose a lower-than-expected total |
@@ -1090,6 +1091,10 @@ These tools serve different purposes:
 ---
 
 ## Pandera Integration
+
+Pandera schemas you already have are read as they are: a `DataFrameModel` in an annotation or in `Model.validate(df)`,
+and a module-level `pa.DataFrameSchema({...})` with literal column keys in `SCHEMA.validate(df)`, give the frame their
+columns (see [Pandera integration](docs/usage.md#pandera-integration)).
 
 Convert typedframes schemas to [Pandera](https://pandera.readthedocs.io/) schemas for runtime validation. Define your
 schema once, get both static and runtime checking.

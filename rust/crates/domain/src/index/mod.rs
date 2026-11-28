@@ -286,6 +286,12 @@ pub struct ProjectIndex {
     // whole project: an index built around one file's imports never sees its callers.
     #[serde(default)]
     pub(crate) call_usage: HashMap<String, CallUsage>,
+    // Why a function the project defines is missing from `call_usage`.
+    #[serde(default)]
+    pub(crate) callers_blocked: HashMap<String, CallersBlocked>,
+    // Whether callers were scanned at all, so an absent name means something.
+    #[serde(default)]
+    pub(crate) callers_scanned: bool,
     // Method name -> the requirement every class of the project defining it agrees on (with
     // a description of where), for calls through a protocol-typed receiver. Only methods
     // with a requirement; empty unless the index covers the whole project.
@@ -329,6 +335,40 @@ impl ExportsMemo {
     ) {
         if let Ok(mut memo) = self.0.write() {
             memo.insert(key, value);
+        }
+    }
+}
+
+/// Why the calls to a function don't say which columns its returned frame needs.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) enum CallersBlocked {
+    NoCalls,
+    HandedAround,
+    ResultUsedOtherwise,
+    NoColumnRead,
+}
+
+impl CallersBlocked {
+    pub(crate) const ALL: [CallersBlocked; 4] = [
+        CallersBlocked::NoCalls,
+        CallersBlocked::HandedAround,
+        CallersBlocked::ResultUsedOtherwise,
+        CallersBlocked::NoColumnRead,
+    ];
+
+    /// The reason in words that name nothing from the user's code.
+    pub(crate) fn describe(self) -> &'static str {
+        match self {
+            CallersBlocked::NoCalls => "nothing in the scanned project calls the function",
+            CallersBlocked::HandedAround => {
+                "the function is also used other than by calling it (passed as a value, \
+                 decorated, or imported under another name)"
+            }
+            CallersBlocked::ResultUsedOtherwise => {
+                "a caller does more with the result than read named columns (passes it on, \
+                 returns it, or calls the function in a loop or at module level)"
+            }
+            CallersBlocked::NoColumnRead => "its callers read no named column of the result",
         }
     }
 }

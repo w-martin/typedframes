@@ -1078,8 +1078,10 @@ the union of those reads as what the frame needs. Calls match by bare name, so a
 unrelated function of the same name only adds columns. A single call that does anything else
 with the result (returns it, passes it on, iterates it, calls a method that may use every column),
 a function that is passed around as a value or decorated, or a function nothing in the project calls
-leaves it withheld. This needs the whole-project index: suggesting for a single file, or with
-`--no-index`, never sees callers. Callers outside the project (tests excluded from the scan,
+leaves it withheld, and the reason says which (`returned, nothing in the scanned project calls the
+function`). This needs the whole-project index: suggesting for a single file, or with
+`--no-index`, never sees callers. A frame returned inside a tuple (`return df, label`) is
+withheld as `returned in a tuple`, since callers unpack it. Callers outside the project (tests excluded from the scan,
 notebooks, other repositories) and dynamic calls can't be seen, so these suggestions are `review`.
 
 Narrowing is only safe when every use of the frame is visible and is a read of a named
@@ -1154,6 +1156,9 @@ To report every untyped site at once, use `--all` with a path instead of a name:
 typedframes report --all src/
 ```
 
+Given a path without `--all` (`typedframes report src`), `report` finds no site of that name and
+points to `report --all src`.
+
 Sites the checker decided about for the same reason are grouped, each group showing its sites by name
 and the smallest example. `--outcome suggested|withheld` keeps one kind of decision, `--outcome untracked`
 lists instead the frames used like a DataFrame (a column read, or a pandas or polars method) that
@@ -1175,15 +1180,16 @@ since that is what makes it a test), classes `C1`, attributes `a1`, and string l
 every number except 0 and 1 becomes a placeholder; comments and docstrings are dropped; imports other
 than pandas, polars, numpy, typing and typedframes are renamed (`from m1 import f2`) and kept only for
 the names the code uses. In what the checker decided, a list of masked column names is shown as their
-count ("only 3 columns are read later").
+count ("only 3 columns are read later"), and code is masked name by name under the same rules
+(`` `v6.merge()` `` becomes `` `_.merge()` ``).
 
 *Kept as written:* the names Python itself defines, `pd`, `pl` and `np`, and the public names of the
 numpy, pandas and polars versions installed when the list was generated (`rust/crates/domain/src/library_names.txt`,
 regenerated with `inv names`). A library name stays only after a dot (`np.percentile`, `.groupby`) or as
 a call keyword (`.fillna(value=...)`); a bare name stays only if a kept import brought it in
 (`from pandas import DataFrame`). Names you define (`def`, `class`) and bare variables are always
-renamed, even when they share a name with the library, so a variable called `value` or a class called
-`Config` is renamed. An attribute or keyword of yours that happens to be a public library name, for
+renamed, even when they share a name with the library, so a variable called `value` or `schema`, a
+function called `rows` or a class called `Config` is renamed. An attribute or keyword of yours that happens to be a public library name, for
 example `.count` or `label=`, is kept. Option strings such as
 `how="left"` are kept when they are the value of an option keyword, and so is the structure of the
 code: its branches, the order of operations and the number of columns. Structure alone can say
@@ -1354,7 +1360,12 @@ The query text is also traced back through a variable assigned exactly once
 (`QUERY = "SELECT ..."`, used later — a variable assigned more than once anywhere in
 the file is left unresolved, since the checker can't know which assignment was in
 effect at the call site) and through a `.sql` file
-(`Path("query.sql").read_text()`, project-root-relative only). SQLAlchemy's `text(...)`
+(`Path("query.sql").read_text()`, project-root-relative only), and through a query accessor:
+`query.inference`, where `query` is imported from a module whose folder holds `inference.sql`.
+That also works when the reference is handed to a call already known to return a frame, such as
+an injected repository's `repo.get(query.inference)` declared `-> pd.DataFrame`; template
+placeholders (`{{ x }}`, `{% ... %}`, `${x}`, `{x}`, `%(x)s`) are neutralised before parsing, and a
+`SELECT` list that depends on one is left unresolved. SQLAlchemy's `text(...)`
 and Core `select(Model.col1, Model.col2, ...)` (against a declarative model's columns)
 are both recognized too, as are several connector-specific shapes — see
 [`docs/api/cli.md`](api/cli.md#sql-and-warehouse-column-inference) for the full list.
@@ -1380,6 +1391,15 @@ Databricks, PySpark, DuckDB, connectorx, SQLAlchemy, Feast, and Azure Synapse/Fa
 live under `examples/sql_connectors/` in the repo.
 
 ## Pandera integration
+
+A pandera `DataFrameModel` works as a schema wherever typedframes reads one: in an annotation
+(`DataFrame[Members]`) and in `Members.validate(df)`, whose result has the model's columns. So
+does a `pa.DataFrameSchema({"member_id": pa.Column(str), ...})` assigned at module level with
+literal column keys, through `MEMBERS.validate(df)`, in its own file or imported from another.
+Both are treated as closed, like a typedframes schema: reading a column the schema doesn't
+declare is an `unknown-column` error. `suggest` counts a validation as reading the schema's
+columns; its suggestion is `review`, since a `strict=True` schema would no longer see the extra
+columns it rejects.
 
 Convert a `BaseSchema` to a Pandera schema for runtime value validation:
 

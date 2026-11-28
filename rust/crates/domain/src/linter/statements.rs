@@ -86,6 +86,10 @@ impl Linter {
         let (current_line, current_col) = self.visit_assign_targets(errors, assign);
 
         if let Expr::Call(call) = &*assign.value {
+            if self.assign_sql_reference_load(assign, (current_line, current_col), call) {
+                self.track_assignment_targets(errors, assign);
+                return;
+            }
             let dataframes_total_before_call_dispatch = self.note_select_statement(assign);
 
             let mut merged = MergeOutcome::default();

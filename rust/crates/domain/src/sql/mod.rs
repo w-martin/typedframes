@@ -13,8 +13,10 @@ use sqlparser::parser::Parser;
 use sqlparser::tokenizer::Token;
 
 mod dialect;
+mod template;
 
 pub(crate) use dialect::*;
+pub(crate) use template::*;
 
 /// Result of attempting to read a column set out of a literal SQL string.
 #[derive(Debug, PartialEq, Eq)]
@@ -46,8 +48,11 @@ pub(crate) fn columns_from_select(sql: &str, dialect: SqlDialect) -> SqlOutcome 
     // identifiers — both perfectly valid SQL text) would otherwise cost real
     // inferences for no correctness benefit — we only ever read identifier names out
     // of a successfully parsed `SELECT` list, never validate engine-specific syntax.
-    match parse_single_query(sql) {
-        Some(query) => columns_from_query(&query, dialect),
+    match parse_single_query(sql).map(|query| columns_from_query(&query, dialect)) {
+        Some(SqlOutcome::Columns(columns)) if columns.iter().any(|c| is_placeholder_column(c)) => {
+            SqlOutcome::Unparsed
+        }
+        Some(outcome) => outcome,
         None => SqlOutcome::Unparsed,
     }
 }

@@ -11,7 +11,9 @@
 use crate::linter::{Linter, UnresolvedDataframeShapedCall};
 use crate::phrase;
 use crate::report_minimize::minimize;
-use crate::report_names::{keeps_library_name, keeps_name, keeps_string, KEPT_IMPORT_ROOTS};
+use crate::report_names::{
+    keeps_library_name, keeps_member_name, keeps_name, keeps_string, KEPT_IMPORT_ROOTS,
+};
 use crate::suggest::Library;
 use ruff_python_ast::{self as ast, Stmt, StmtClassDef};
 use ruff_python_parser::parse_module;

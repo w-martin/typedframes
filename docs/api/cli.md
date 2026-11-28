@@ -176,6 +176,15 @@ This also traces the query text back through:
   checker can't know which assignment was in effect at the call site;
 - a **`.sql` file** (`Path("query.sql").read_text()`, `open("query.sql").read()`,
   project-root-relative only);
+- a **query accessor**: `query.inference`, where `query` is imported from a module whose
+  folder holds `inference.sql` (an object that loads each `.sql` file of its folder as an
+  attribute), or a string literal naming a project `.sql` file. Besides a load call like
+  `pd.read_sql(query.inference, conn)`, this also works for a call the checker already knows
+  returns a frame (a function, a method of `self`, or a method of a parameter's or
+  `self.<attr>`'s class, a `Protocol` included, annotated `-> pd.DataFrame`), with the
+  reference passed directly or wrapped in one more call (`repo.get(QueryDTO(query.inference))`).
+  Template placeholders in the file (`{{ x }}`, `{% ... %}`, `${x}`, `{x}`, `%(x)s`) are
+  neutralised before parsing; a `SELECT` list that itself depends on one is left unresolved;
 - SQLAlchemy's `text(...)` wrapper, `select(Model.col1, Model.col2, ...)` (Core, against
   a declarative model's columns), and connector-specific shapes like
   `client.query(sql).to_dataframe()` (BigQuery), `spark.sql(sql).toPandas()`

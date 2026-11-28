@@ -32,8 +32,9 @@ impl Linter {
         );
         let no_imports = static_eval::ImportedModules::new();
         let analysis = static_eval::Analysis::build(module, &no_imports);
-        let helpers =
-            helpers::FileHelpers::new(&analysis, &self.imported_param_usage).with_methods(module);
+        let helpers = helpers::FileHelpers::new(&analysis, &self.imported_param_usage)
+            .with_methods(module)
+            .with_schemas(&self.schemas);
         self.scan_scope_for_untyped_usage(
             &libraries,
             &helpers,

@@ -189,6 +189,22 @@ fn selection_insertion(
             names.join(", ")
         ));
     }
+    let mut validations: Vec<String> = Vec::new();
+    for via in usage.accesses.iter().filter_map(|a| a.via.as_deref()) {
+        let shown = format!("`{via}()`");
+        if via.ends_with(".validate") && !via.starts_with("self.") && !validations.contains(&shown)
+        {
+            validations.push(shown);
+        }
+    }
+    if !validations.is_empty() {
+        // A strict schema rejects extra columns, which a selection ahead of it would hide.
+        notes.push(format!(
+            "the columns are the ones {} declares; if that schema is `strict=True`, selecting \
+             them first drops the extra columns it would have rejected",
+            validations.join(", ")
+        ));
+    }
     if let Some(via) = usage
         .accesses
         .iter()

@@ -1417,7 +1417,7 @@ checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
 
 [[package]]
 name = "typedframes_adapters"
-version = "0.15.2"
+version = "0.15.3"
 dependencies = [
  "tempfile",
  "typedframes_domain",
@@ -1425,7 +1425,7 @@ dependencies = [
 
 [[package]]
 name = "typedframes_app"
-version = "0.15.2"
+version = "0.15.3"
 dependencies = [
  "ruff_notebook",
  "serde",
@@ -1437,7 +1437,7 @@ dependencies = [
 
 [[package]]
 name = "typedframes_cli"
-version = "0.15.2"
+version = "0.15.3"
 dependencies = [
  "clap",
  "mimalloc",
@@ -1453,7 +1453,7 @@ dependencies = [
 
 [[package]]
 name = "typedframes_domain"
-version = "0.15.2"
+version = "0.15.3"
 dependencies = [
  "anyhow",
  "criterion",
@@ -1473,7 +1473,7 @@ dependencies = [
 
 [[package]]
 name = "typedframes_python"
-version = "0.15.2"
+version = "0.15.3"
 dependencies = [
  "pyo3",
  "pyo3-build-config",

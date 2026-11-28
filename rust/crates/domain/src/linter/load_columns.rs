@@ -124,6 +124,9 @@ impl Linter {
     // `check_file_internal`'s `LoadKind::Sql` untracked-dataframe hint for how that's
     // surfaced to the user instead of silently guessing.
     pub(super) fn extract_sql_expr(&self, expr: &Expr) -> Option<String> {
+        if let Some(text) = self.sql_file_reference_text(expr) {
+            return Some(text);
+        }
         if let Some(s) = ast_extract::extract_string_literal(expr) {
             return Some(s.to_string());
         }

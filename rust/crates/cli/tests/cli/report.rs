@@ -127,6 +127,24 @@ fn test_should_exit_2_when_report_has_neither_a_name_nor_all() {
         .contains("Error: `report` needs a site name, or --all"));
 }
 
+#[test]
+fn test_should_point_a_path_given_as_a_site_name_to_report_all() {
+    // arrange
+    let project = Project::new();
+    project.write("src/job.py", PRIVATE_SITE);
+
+    // act
+    let output = project.run(&["report", "src", "--no-index"]);
+
+    // assert
+    assert_eq!(2, output.code);
+    assert!(
+        output.stderr.contains("run `report --all src`"),
+        "{}",
+        output.stderr
+    );
+}
+
 const UNTRACKED_SITE: &str =
     "def run(client):\n    rows = client.fetch(\"q\")\n    return rows[\"price\"].sum()\n";
 

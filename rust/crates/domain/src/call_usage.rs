@@ -27,6 +27,8 @@ pub(crate) struct Observation {
     pub(crate) calls: usize,
     /// Some use of the name or of a call's result isn't a read of named columns.
     pub(crate) unknown: bool,
+    /// The name is mentioned other than by calling it.
+    pub(crate) handed_around: bool,
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -292,11 +294,14 @@ pub(crate) fn module_call_usage(module: &ModModule, defined: &HashSet<String>) -
                 columns: known.map(|k| k.columns).unwrap_or_default(),
                 calls: *calls,
                 unknown: *calls != accounted || mentions.other.contains(name),
+                handed_around: mentions.other.contains(name),
             },
         );
     }
     for name in &mentions.other {
-        observations.entry(name.clone()).or_default().unknown = true;
+        let seen = observations.entry(name.clone()).or_default();
+        seen.unknown = true;
+        seen.handed_around = true;
     }
     FileCalls {
         observations,

@@ -18,6 +18,34 @@ fn test_should_only_record_what_callers_read_when_asked_to() {
     assert_eq!(with.call_usage["load"].calls, 1);
 }
 
+#[test]
+fn test_should_record_why_callers_say_nothing_about_a_returned_frame() {
+    // arrange
+    let project = project_with(&[
+            ("lib.py", "import pandas as pd\n\n\ndef passed():\n    return pd.read_csv(\"x.csv\")\n\n\ndef lonely():\n    return pd.read_csv(\"y.csv\")\n\n\ndef handed():\n    return pd.read_csv(\"z.csv\")\n\n\ndef unread():\n    return pd.read_csv(\"w.csv\")\n"),
+            ("use.py", "from lib import handed, passed, unread\n\n\ndef f():\n    d = passed()\n    publish(d)\n    e = unread()\n    return len(e)\n\n\nhooks = [handed]\n"),
+        ]);
+
+    // act
+    let index = build_index_with_callers(&OsFiles, project.path(), None);
+
+    // assert
+    assert!(index.callers_scanned);
+    assert_eq!(
+        index.callers_blocked["passed"],
+        CallersBlocked::ResultUsedOtherwise
+    );
+    assert_eq!(index.callers_blocked["lonely"], CallersBlocked::NoCalls);
+    assert_eq!(
+        index.callers_blocked["handed"],
+        CallersBlocked::HandedAround
+    );
+    assert_eq!(
+        index.callers_blocked["unread"],
+        CallersBlocked::NoColumnRead
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn test_should_still_follow_a_symlink_to_a_directory_when_collecting_python_files() {

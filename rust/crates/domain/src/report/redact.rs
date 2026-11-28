@@ -22,7 +22,7 @@ impl Namer {
     pub(super) fn name(&mut self, original: &str, prefix: char, library: bool) -> String {
         if keeps_name(original)
             || self.imported.contains(original)
-            || (library && keeps_library_name(original, prefix))
+            || (library && (keeps_library_name(original, prefix) || keeps_member_name(original)))
         {
             return original.to_string();
         }

@@ -307,3 +307,19 @@ def run(items, flag):
     // assert
     assert!(report.snippet.is_some(), "{:?}", report.refusal);
 }
+
+#[test]
+fn test_should_rename_a_plain_variable_that_shares_a_dataframe_method_name() {
+    // arrange
+    let source = "import pandas as pd\n\n\ndef run(schema, rows, sample):\n    raw = pd.read_csv(\"x.csv\")\n    schema.validate_members(raw, rows + sample)\n    return raw.schema, raw.sample(rows)\n";
+
+    // act
+    let snippet = unreduced(source, "raw");
+
+    // assert
+    assert!(!snippet.contains("schema.validate"), "{snippet}");
+    assert!(!snippet.contains("rows"), "{snippet}");
+    assert!(!snippet.contains(" sample"), "{snippet}");
+    assert!(snippet.contains(".schema,"), "{snippet}");
+    assert!(snippet.contains(".sample("), "{snippet}");
+}

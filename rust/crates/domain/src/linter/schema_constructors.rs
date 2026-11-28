@@ -49,6 +49,15 @@ impl Linter {
                 call,
             );
         } else if let Expr::Name(base) = current_expr {
+            if self.bind_schema_validation(
+                assign,
+                base,
+                attr.attr.as_str(),
+                current_line,
+                current_col,
+            ) {
+                return;
+            }
             // Handle result = module.trim_customers(customers) — an
             // attribute-style call to a delegate reached via a plain
             // `import module` (see load_cross_file_symbols, which

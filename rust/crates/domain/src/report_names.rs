@@ -101,17 +101,14 @@ const PYTHON: &[&str] = &[
     "__future__",
 ];
 
-/// Library names the generated list (`library_names.txt`) lacks: aliases, names from other
-/// versions, and the methods of other libraries that return a frame.
+/// Library modules and aliases, kept wherever they stand.
+const LIBRARY_MODULES: &[&str] = &[
+    "pandas", "polars", "numpy", "pd", "pl", "np", "NaN", "pl_col",
+];
+
+/// Library names the generated list (`library_names.txt`) lacks: names from other versions,
+/// and the methods of other libraries that return a frame.
 const LIBRARY: &[&str] = &[
-    "pandas",
-    "polars",
-    "numpy",
-    "pd",
-    "pl",
-    "np",
-    "NaN",
-    "pl_col",
     "then",
     "otherwise",
     "applymap",
@@ -233,9 +230,13 @@ fn generated() -> &'static Generated {
 
 fn kept() -> &'static HashSet<&'static str> {
     static KEPT: OnceLock<HashSet<&'static str>> = OnceLock::new();
+    KEPT.get_or_init(|| PYTHON.iter().chain(LIBRARY_MODULES).copied().collect())
+}
+
+fn kept_members() -> &'static HashSet<&'static str> {
+    static KEPT: OnceLock<HashSet<&'static str>> = OnceLock::new();
     KEPT.get_or_init(|| {
         let mut set: HashSet<&'static str> = HashSet::new();
-        set.extend(PYTHON);
         set.extend(LIBRARY);
         set.extend(crate::constants::RESERVED_METHODS);
         set.extend(crate::constants::LOAD_FUNCTIONS);
@@ -248,9 +249,15 @@ fn kept() -> &'static HashSet<&'static str> {
     })
 }
 
-/// Whether a source name may stay as written.
+/// Whether a source name may stay as written wherever it stands.
 pub(crate) fn keeps_name(name: &str) -> bool {
     kept().contains(name)
+}
+
+/// Whether a pandas/polars method name may stay as written where a library name may: after a
+/// dot or as a keyword. Anywhere else (`schema`, `rows`, `def merge`) it is the user's own.
+pub(crate) fn keeps_member_name(name: &str) -> bool {
+    kept_members().contains(name)
 }
 
 /// Whether a library name may stay as written where it stands, by the renaming prefix of
@@ -275,6 +282,16 @@ pub(crate) fn keeps_string(contents: &str, keyword: Option<&str>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_should_keep_a_method_name_only_where_a_library_name_stays() {
+        assert!(keeps_member_name("schema"));
+        assert!(keeps_member_name("merge"));
+        assert!(!keeps_member_name("revenue"));
+        assert!(!keeps_name("schema"));
+        assert!(!keeps_name("rows"));
+        assert!(keeps_name("pd"));
+    }
 
     #[test]
     fn test_should_keep_library_and_python_names_but_not_ordinary_words() {

@@ -12,6 +12,7 @@ use super::*;
 pub(crate) fn resolve_param_schema_requires(
     files: &mut HashMap<String, IndexEntry>,
     all_schemas: &HashMap<String, Vec<String>>,
+    unrequired: &HashMap<String, Vec<String>>,
 ) {
     for entry in files.values_mut() {
         for func in entry.functions.values_mut() {
@@ -20,6 +21,10 @@ pub(crate) fn resolve_param_schema_requires(
             }
             if let Some(cols) = all_schemas.get(&func.param_schema_name) {
                 let mut cols = cols.clone();
+                // A `ColumnSet`'s own name, or a regex member, is no column a frame must have.
+                if let Some(skip) = unrequired.get(&func.param_schema_name) {
+                    cols.retain(|c| !skip.contains(c));
+                }
                 cols.sort();
                 cols.dedup();
                 func.requires = cols;

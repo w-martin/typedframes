@@ -133,6 +133,10 @@ impl Linter {
         // frame's columns doesn't make it any more complete.
         if suffixes_unknown || operands.iter().any(|s| self.schema_is_unresolved(s)) {
             self.unresolved_schemas.insert(combined_schema_name.clone());
+        } else if merge_call.is_some_and(merge_is_modelled)
+            && operands.iter().all(|s| self.schema_set_exact(s))
+        {
+            self.exact_sets.insert(combined_schema_name.clone());
         }
         self.count_typed_dataframe(&combined_schema_name, &var_hint, current_line, current_col);
         for target in &assign.targets {
@@ -229,4 +233,16 @@ impl Linter {
             .unwrap_or_else(|| recv_str.to_string());
         (base_info, new_cols, target_names, var_hint)
     }
+}
+
+// A merge whose columns `merged_columns` lays out in full: no `indicator=` column, no index join.
+fn merge_is_modelled(call: &ruff_python_ast::ExprCall) -> bool {
+    call.arguments.keywords.iter().all(|k| {
+        k.arg.as_ref().is_some_and(|a| {
+            matches!(
+                a.as_str(),
+                "on" | "how" | "suffixes" | "left_on" | "right_on" | "validate" | "sort"
+            )
+        })
+    })
 }

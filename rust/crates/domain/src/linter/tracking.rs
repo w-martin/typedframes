@@ -204,12 +204,31 @@ pub(super) struct PolarsJoin {
     pub(super) columns: Vec<String>,
 }
 
+pub(super) enum JoinOutcome {
+    Joined(PolarsJoin),
+    // polars raises DuplicateError: a right-hand column lands on a name the result already has.
+    Duplicate(JoinClash),
+}
+
+pub(super) struct JoinClash {
+    pub(super) right: String,
+    pub(super) output: String,
+}
+
 pub(super) struct PolarsFrameOp {
     pub(super) reads: Vec<(String, Vec<String>)>,
     pub(super) columns: Vec<String>,
 }
 
 pub(super) fn imports_only_polars(body: &[Stmt]) -> bool {
+    imports_module(body, "polars") && !imports_module(body, "pandas")
+}
+
+pub(super) fn imports_only_pandas(body: &[Stmt]) -> bool {
+    imports_module(body, "pandas") && !imports_module(body, "polars")
+}
+
+fn imports_module(body: &[Stmt], module: &str) -> bool {
     let imports = |module: &str| {
         body.iter().any(|stmt| match stmt {
             Stmt::Import(import) => import
@@ -223,7 +242,7 @@ pub(super) fn imports_only_polars(body: &[Stmt]) -> bool {
             _ => false,
         })
     };
-    imports("polars") && !imports("pandas")
+    imports(module)
 }
 
 /// Where a column was first read: the statement counter, line and column.

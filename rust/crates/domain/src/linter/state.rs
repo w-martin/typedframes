@@ -5,7 +5,31 @@ pub struct Linter {
     // Where imported modules and `.sql` files are read from.
     pub(crate) fs: crate::ports::FileSystemHandle,
     pub(crate) schemas: HashMap<String, Vec<String>>,
-    pub(crate) variables: HashMap<String, (String, usize)>, // var_name -> (schema_name, defined_at_line)
+    pub(crate) variables: super::bindings::Bindings, // var_name -> (schema_name, defined_at_line)
+    // When each name of the current scope was first bound, on `binding_clock`: a path that
+    // never bound a name contributes nothing for it where paths merge.
+    pub(super) first_bound: HashMap<String, usize>,
+    pub(super) binding_clock: usize,
+    // The current path returned, raised or left its loop.
+    pub(super) unreachable: bool,
+    pub(super) loop_exits: Vec<super::branches::LoopExits>,
+    pub(super) has_walrus: bool,
+    // How many unrolled literal loops (see `visit_unrolled_loop`) the visit is inside.
+    pub(super) unrolled_loops: usize,
+    // In an unrolled loop over frames, the frame each pass's loop variable stands for.
+    pub(super) unrolled_frames: Vec<HashMap<String, String>>,
+    // The row variables of the `iterrows()`/`itertuples()` loops being visited.
+    pub(super) row_frames: HashMap<String, super::row_loops::RowFrame>,
+    // Schemas whose column list is exact by construction, kept through the column writes the
+    // checker follows (beyond `ordered_schemas`, whose order is also known).
+    pub(super) exact_sets: std::collections::HashSet<String>,
+    // Schemas of frames written in a way the checker does not follow (through a helper, a
+    // container, an in-place method): their column list may be short.
+    pub(super) unfollowed_writes: std::collections::HashSet<String>,
+    pub(super) frame_lists: HashMap<String, super::frame_loops::FrameList>,
+    // The `finally` bodies of the `try` statements being visited, with the loop depth of each.
+    pub(super) finally_bodies: Vec<super::branches::FinallyFrame>,
+    pub(super) pandas_only_file: bool,
     pub(crate) functions: HashMap<String, String>, // func_name -> schema_name (from return type)
     // A function of this file returning a tuple: the schema of each element that is a frame
     // with known columns.
@@ -263,6 +287,39 @@ pub struct Linter {
     // of these raises `unverifiable-column` (see `schema_has_column`'s call sites)
     // rather than passing or false-positiving on a column this checker can't see.
     pub(crate) unresolved_schemas: std::collections::HashSet<String>,
+    // Schemas pyrefly matches exactly (its own dtype-annotated class form): a frame with extra
+    // columns or another column order does not fit. Their `schemas` entry keeps declared order.
+    pub(crate) exact_schemas: std::collections::HashSet<String>,
+    // (class, method) of this file's static and class methods.
+    pub(super) class_level_methods: std::collections::HashSet<(String, String)>,
+    // Module-level type alias name -> the frame annotation it stands for.
+    pub(crate) annotation_aliases: HashMap<String, AnnotatedFrame>,
+    // Inferred schemas whose column order is certain: straight from a literal constructor.
+    pub(super) ordered_schemas: std::collections::HashSet<String>,
+    // The frame annotation of the function being visited's return, and the function's name.
+    pub(super) current_return: Option<(AnnotatedFrame, String)>,
+    // Schema class -> the dtypes it declares (`Column(type=..)`, pyrefly's `x: pl.Int64`).
+    pub(crate) declared_dtypes: HashMap<String, ast_extract::DeclaredTable>,
+    // Schema class -> the names it lists that a frame need not have (see
+    // `ast_extract::class_unrequired_columns`).
+    pub(crate) unrequired_columns: HashMap<String, Vec<String>>,
+    // Inferred schema -> the dtypes its source or derivation made certain.
+    pub(super) frame_dtypes: HashMap<String, ast_extract::DtypeTable>,
+    // Schemas of frames something may have written to: their dtypes are no longer known.
+    pub(super) dtype_unknown: std::collections::HashSet<String>,
+    // Module-level functions that never change a parameter: handing them a frame keeps its dtypes.
+    pub(super) non_writing_functions: std::collections::HashSet<String>,
+    pub(super) writing_functions: std::collections::HashSet<String>,
+    // Names bound to a frame the checker does not track (`lf = pl.scan_csv(.., schema=..)`) whose
+    // dtypes are known, in the scope being visited.
+    pub(super) untracked_dtypes: HashMap<String, ast_extract::DtypeTable>,
+    // Names bound to the same frame by `w = src`, by group, in the scope being visited.
+    pub(super) alias_groups: HashMap<String, usize>,
+    pub(super) next_alias_group: usize,
+    // Inside a function: the bindings journal's mark at its entry. A name not rebound since
+    // still holds the outer frame it closes over, which has no known dtypes: it is read when
+    // the function is called.
+    pub(super) closure_mark: Option<usize>,
     // Functions that call one of their own parameters with their `*args`, as `fn(*args)`:
     // name -> (the callable's position, the number of positional parameters before `*args`).
     pub(super) forwarders: HashMap<String, (usize, usize)>,

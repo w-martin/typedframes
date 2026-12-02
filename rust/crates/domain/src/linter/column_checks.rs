@@ -23,7 +23,7 @@ impl Linter {
         Some((columns, display))
     }
 
-    fn report_unknown_column(
+    pub(super) fn report_unknown_column(
         &self,
         name: &str,
         columns: &[String],
@@ -115,8 +115,9 @@ impl Linter {
         for (i, (expr, _)) in arguments.iter().enumerate() {
             for name in ast_extract::collect_pl_col_names(expr) {
                 // A sibling that overwrites `name` from `name` itself proves the input has it.
-                let overwritten_in_place = arguments.iter().any(|(e, output)| {
-                    output.as_deref() == Some(name.as_str())
+                let overwritten_in_place = arguments.iter().enumerate().any(|(j, (e, output))| {
+                    j != i
+                        && output.as_deref() == Some(name.as_str())
                         && ast_extract::collect_pl_col_names(e).contains(&name)
                 });
                 let created_by_sibling = !overwritten_in_place
@@ -125,8 +126,7 @@ impl Linter {
                         .iter()
                         .enumerate()
                         .any(|(j, (_, output))| j != i && output.as_deref() == Some(name.as_str()));
-                let created_by_itself = arguments[i].1.as_deref() == Some(name.as_str());
-                if !created_by_sibling || created_by_itself {
+                if !created_by_sibling {
                     continue;
                 }
                 let (line, col) = self.source_location(expr.range().start());

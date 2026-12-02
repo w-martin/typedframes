@@ -50,6 +50,8 @@ impl Linter {
             Stmt::Return(ret) => {
                 if let Some(value) = &ret.value {
                     self.visit_expr(value, errors);
+                    let at = self.source_location(ret.range().start());
+                    self.check_return_against_annotation(value, at, errors);
                 }
             }
             // If/For/While/With/Try — a DataFrame origin or column access reached only
@@ -58,6 +60,11 @@ impl Linter {
             // entirely (as this match used to, via the `_ => {}` fallback) misses
             // virtually every SQL/connection call in practice, since those are almost
             // always wrapped in a `with <connection>:` and/or `try`/`except`.
+            Stmt::Raise(raise) => {
+                for expr in raise.exc.iter().chain(&raise.cause) {
+                    self.visit_expr(expr, errors);
+                }
+            }
             Stmt::If(if_stmt) => {
                 self.visit_if(errors, if_stmt);
             }
@@ -65,9 +72,7 @@ impl Linter {
                 self.visit_for(errors, for_stmt);
             }
             Stmt::While(while_stmt) => {
-                self.visit_expr(&while_stmt.test, errors);
-                self.visit_body(&while_stmt.body, errors);
-                self.visit_body(&while_stmt.orelse, errors);
+                self.visit_while(errors, while_stmt);
             }
             Stmt::With(with_stmt) => {
                 for item in &with_stmt.items {
@@ -77,6 +82,9 @@ impl Linter {
             }
             Stmt::Try(try_stmt) => {
                 self.visit_try(errors, try_stmt);
+            }
+            Stmt::Match(match_stmt) => {
+                self.visit_match(errors, match_stmt);
             }
             _ => {}
         }
@@ -159,12 +167,13 @@ impl Linter {
         // unconditionally rather than needing an early return.
         self.assign_self_method_result(assign, current_line, current_col, attr, func_name);
 
+        // pl.col() / col() references are read off the receiver as it was before this
+        // statement rebinds it (`df = df.select(pl.col("a").alias("z"))`).
+        self.validate_pl_col_arguments(errors, current_line, current_col, attr, call);
         let at = (current_line, current_col);
         if !self.assign_combining_call(errors, assign, at, merged, attr, call) {
             self.assign_frame_method(errors, assign, at, attr, call);
         }
-        // Validate pl.col() / col() references for any method call on a tracked variable.
-        self.validate_pl_col_arguments(errors, current_line, current_col, attr, call);
     }
 
     // `merge`/`concat`, a load (`pd.read_csv(..)`, `Schema.from_pandas(..)`) or a column-selecting
@@ -329,26 +338,6 @@ impl Linter {
         }
     }
 
-    fn visit_try(&mut self, errors: &mut Vec<LintError>, try_stmt: &ruff_python_ast::StmtTry) {
-        self.visit_body(&try_stmt.body, errors);
-        for handler in &try_stmt.handlers {
-            let ast::ExceptHandler::ExceptHandler(h) = handler;
-            self.visit_body(&h.body, errors);
-        }
-        self.visit_body(&try_stmt.orelse, errors);
-        self.visit_body(&try_stmt.finalbody, errors);
-    }
-
-    fn visit_for(&mut self, errors: &mut Vec<LintError>, for_stmt: &ruff_python_ast::StmtFor) {
-        self.visit_expr(&for_stmt.iter, errors);
-        let entered = self.enter_loop(for_stmt);
-        self.visit_body(&for_stmt.body, errors);
-        if entered {
-            self.loop_bindings.pop();
-        }
-        self.visit_body(&for_stmt.orelse, errors);
-    }
-
     fn assign_polars_frame_op(
         &mut self,
         errors: &mut Vec<LintError>,
@@ -358,17 +347,6 @@ impl Linter {
         op: PolarsFrameOp,
     ) {
         self.apply_polars_frame_op(assign, op, current_line, current_col, errors);
-    }
-
-    fn visit_if(&mut self, errors: &mut Vec<LintError>, if_stmt: &ruff_python_ast::StmtIf) {
-        self.visit_expr(&if_stmt.test, errors);
-        self.visit_body(&if_stmt.body, errors);
-        for clause in &if_stmt.elif_else_clauses {
-            if let Some(test) = &clause.test {
-                self.visit_expr(test, errors);
-            }
-            self.visit_body(&clause.body, errors);
-        }
     }
 
     fn assign_feast_job_frame(

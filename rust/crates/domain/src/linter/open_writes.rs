@@ -202,18 +202,21 @@ impl Linter {
 }
 
 fn note_inserted_column(call: &ruff_python_ast::ExprCall, open: &mut OpenFrame) {
-    match call
-        .arguments
-        .args
-        .get(1)
-        .and_then(ast_extract::extract_string_literal)
-    {
+    match inserted_column(call).and_then(ast_extract::extract_string_literal) {
         Some(column) => {
             open.absent.remove(column);
             open.written.insert(column.to_string());
         }
         None => open.absent.clear(),
     }
+}
+
+// `insert(loc, column, value)`: the column's name, given positionally or as `column=`.
+pub(super) fn inserted_column(call: &ruff_python_ast::ExprCall) -> Option<&Expr> {
+    call.arguments
+        .args
+        .get(1)
+        .or_else(|| keyword(call, "column").map(|k| &k.value))
 }
 
 // Columns an edit writes into an open frame: no longer absent.

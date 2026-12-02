@@ -33,7 +33,7 @@ Usage:
     df.filter(UserSchema.user_id.col > 10)  # ✓ Refactor-safe polars expression
 """
 
-__version__ = "0.15.3"
+__version__ = "0.16.0"
 
 from .base_schema import BaseSchema as BaseSchema
 from .column import Column as Column

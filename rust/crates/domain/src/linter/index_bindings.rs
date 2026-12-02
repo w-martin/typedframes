@@ -61,6 +61,25 @@ impl Linter {
     // The dispatch above models a few methods by name; any other chain whose columns follow
     // from literal edits (`.copy()`, `.astype()`, `.loc[mask]`, `.set_index()`, ...) is
     // resolved here, so deriving a frame under a new name does not lose its columns.
+    // `table.select([...])` where `table` is a name this file binds to something it does not
+    // know to be a frame (`pa.table(..)`, a Spark table).
+    fn selects_from_a_non_frame(&self, value: &Expr) -> bool {
+        let Expr::Call(call) = value else {
+            return false;
+        };
+        let Expr::Attribute(attr) = &*call.func else {
+            return false;
+        };
+        let Expr::Name(receiver) = &*attr.value else {
+            return false;
+        };
+        let name = receiver.id.as_str();
+        attr.attr.as_str() == "select"
+            && !self.variables.contains_key(name)
+            && !self.open_frames.contains_key(name)
+            && !self.polars_names.contains(name)
+    }
+
     pub(super) fn bind_derived_new_name(
         &mut self,
         stmt: &Stmt,
@@ -75,6 +94,9 @@ impl Linter {
             .get(name)
             .is_some_and(|now| Some(now) != before.as_ref())
         {
+            return;
+        }
+        if self.selects_from_a_non_frame(&assign.value) {
             return;
         }
         let (line, col) = self.source_location(assign.range().start());

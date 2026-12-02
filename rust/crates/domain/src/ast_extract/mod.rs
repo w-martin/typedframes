@@ -11,12 +11,18 @@ use std::collections::HashMap;
 
 mod annotation;
 mod drop_rename;
+mod dtype_class;
+mod dtypes;
+mod literals;
 mod orm;
 mod pandera;
 mod polars;
 
 pub(crate) use annotation::*;
 pub(crate) use drop_rename::*;
+pub(crate) use dtype_class::*;
+pub(crate) use dtypes::*;
+pub(crate) use literals::*;
 pub(crate) use orm::*;
 pub(crate) use pandera::*;
 pub(crate) use polars::*;

@@ -30,6 +30,12 @@ fn is_polars_value(expr: &Expr, known: &HashSet<String>) -> bool {
 
 fn is_polars_annotation(annotation: &Expr) -> bool {
     match annotation {
+        // `Annotated[pl.DataFrame, Schema]`, `Optional[pl.DataFrame]`, `pl.DataFrame | None`.
+        Expr::Subscript(sub) => match &*sub.slice {
+            Expr::Tuple(t) => t.elts.first().is_some_and(is_polars_annotation),
+            other => is_polars_annotation(other),
+        },
+        Expr::BinOp(op) => is_polars_annotation(&op.left) || is_polars_annotation(&op.right),
         Expr::Attribute(attr) => {
             matches!(&*attr.value, Expr::Name(m) if POLARS_MODULES.contains(&m.id.as_str()))
                 && matches!(attr.attr.as_str(), "DataFrame" | "LazyFrame")

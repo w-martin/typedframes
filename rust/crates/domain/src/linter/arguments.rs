@@ -37,11 +37,7 @@ impl Linter {
                 self.check_names_against_open(receiver, &keys, at, errors);
             }
             "rename" if self.is_polars_receiver(receiver) => {
-                if let Some(mapping) = ast_extract::extract_rename_mapping(call) {
-                    let keys: Vec<String> = mapping.keys().cloned().collect();
-                    self.check_names_against(receiver, &keys, at, errors);
-                    self.check_names_against_open(receiver, &keys, at, errors);
-                }
+                self.check_polars_rename_arguments(call, receiver, at, errors);
             }
             "join" if self.is_polars_receiver(receiver) => {
                 if let ControlFlow::Break(_) = self.check_join_arguments(call, errors, receiver, at)
@@ -229,5 +225,25 @@ impl Linter {
             .and_then(ast_extract::extract_string_list_or_single)
             .or_else(|| named("by"));
         self.check_column_args(receiver, &by.unwrap_or_default(), at, errors);
+    }
+
+    // polars `rename({"a": ..})` looks each old name up, unless `strict=False`.
+    fn check_polars_rename_arguments(
+        &self,
+        call: &ast::ExprCall,
+        receiver: &Expr,
+        at: ruff_text_size::TextSize,
+        errors: &mut Vec<LintError>,
+    ) {
+        if keyword(call, "strict")
+            .is_some_and(|k| matches!(&k.value, Expr::BooleanLiteral(b) if !b.value))
+        {
+            return;
+        }
+        if let Some(mapping) = ast_extract::extract_rename_mapping(call) {
+            let keys: Vec<String> = mapping.keys().cloned().collect();
+            self.check_names_against(receiver, &keys, at, errors);
+            self.check_names_against_open(receiver, &keys, at, errors);
+        }
     }
 }

@@ -139,6 +139,18 @@ pub(crate) struct IndexEntry {
     // own `schema_locations` field for why this is tracked separately from `schemas`.
     #[serde(default)]
     pub(crate) schema_locations: HashMap<String, (String, usize)>,
+    // This file's `Linter::exact_schemas`.
+    #[serde(default)]
+    pub(crate) exact_schemas: std::collections::HashSet<String>,
+    // This file's `Linter::annotation_aliases`.
+    #[serde(default)]
+    pub(crate) annotation_aliases: HashMap<String, crate::linter::AnnotatedFrame>,
+    // This file's `Linter::unrequired_columns`.
+    #[serde(default)]
+    pub(crate) unrequired_columns: HashMap<String, Vec<String>>,
+    // This file's `Linter::declared_dtypes`.
+    #[serde(default)]
+    pub(crate) schema_dtypes: HashMap<String, ast_extract::DeclaredTable>,
     pub(crate) functions: HashMap<String, IndexFunction>, // function name -> return type info
     pub(crate) exports: Vec<String>, // names in __all__, for wildcard-import resolution
     pub(crate) imports: HashMap<String, String>, // imported name -> dotted module it came from (`from X import Y`)
@@ -231,6 +243,18 @@ pub struct ProjectIndex {
     // Linter's own `schema_locations` field.
     #[serde(default)]
     pub(crate) all_schema_locations: HashMap<String, (String, usize)>,
+    // Every file's `exact_schemas`, unioned.
+    #[serde(default)]
+    pub(crate) all_exact_schemas: std::collections::HashSet<String>,
+    // Every file's `unrequired_columns`; the first file to define a schema wins.
+    #[serde(default)]
+    pub(crate) all_unrequired_columns: HashMap<String, Vec<String>>,
+    // Every file's annotation aliases, less any name two files define differently.
+    #[serde(default)]
+    pub(crate) all_annotation_aliases: HashMap<String, crate::linter::AnnotatedFrame>,
+    // Every file's `schema_dtypes`; the first file to declare a schema wins, as for `all_schemas`.
+    #[serde(default)]
+    pub(crate) all_schema_dtypes: HashMap<String, ast_extract::DeclaredTable>,
     // Diagnostics resolved at the *call site*, keyed by the calling file's absolute
     // path — populated once, project-wide, by resolve_param_governed_call_sites, and
     // spliced into a file's own diagnostics by check_file when that file is checked.

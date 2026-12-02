@@ -67,7 +67,12 @@ impl Linter {
             return self.variables.get(name.id.as_str()).map(|(s, _)| s.clone());
         }
         let columns = self.returned_expr_columns(expr)?;
-        Some(self.make_inferred_schema(columns, "operand", line))
+        let schema = self.make_inferred_schema(columns, "operand", line);
+        // A literal frame written inline has exactly its keys.
+        if self.frame_order_is_known(expr) {
+            self.exact_sets.insert(schema.clone());
+        }
+        Some(schema)
     }
 
     // The schema of every frame a `concat` joins, or `None` unless all of them are known:

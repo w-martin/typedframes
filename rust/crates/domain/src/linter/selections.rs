@@ -26,7 +26,19 @@ impl Linter {
     ) {
         let recv_str = recv.id.as_str();
         let base_info = self.variables.get(recv_str).map(|(s, l)| (s.clone(), *l));
+        // `table.select([...])` on something the checker does not know to be a frame.
+        if base_info.is_none()
+            && !self.open_frames.contains_key(recv_str)
+            && !self.polars_names.contains(recv_str)
+        {
+            return;
+        }
         let (base_cols, selected_cols, pl_col_names) = self.selection_of(&base_info, call);
+        let selected_cols = selected_cols.or_else(|| {
+            call.func
+                .as_attribute_expr()
+                .and_then(|attr| self.excluding_select(call, attr))
+        });
         match selected_cols {
             Some(cols) => {
                 if let Some(bc) = &base_cols {
@@ -144,11 +156,14 @@ impl Linter {
         // here -- skipping the whole call whenever ANY
         // `pl.col()` arg was present used to let a bad
         // literal column through unvalidated.
+        // An expression's output name (`2 * pl.col("a")` is `literal`) is not a read.
         let pl_col_names: std::collections::HashSet<String> = call
             .arguments
             .args
             .iter()
-            .filter_map(ast_extract::extract_pl_col_name)
+            .filter(|arg| ast_extract::extract_string_literal(arg).is_none())
+            .filter_map(ast_extract::pl_expr_output_name)
+            .chain(ast_extract::assign_output_names(call).unwrap_or_default())
             .collect();
         (base_cols, selected_cols, pl_col_names)
     }
@@ -204,18 +219,27 @@ impl Linter {
     ) {
         if let Some((base_schema, _)) = self.variables.get(recv.id.as_str()) {
             let mut base_schema = base_schema.clone();
-            // `reset_index()` of a frame with a known named index
-            // brings the levels back as columns.
-            if func_name == "reset_index" && self.schema_index.contains_key(&base_schema) {
-                if let Some(cols) = self.returned_expr_columns(&assign.value) {
-                    base_schema = self.count_mutation_leg(
+            // `reset_index()` brings the index back as columns: a known named index, or the
+            // default one as `index`. Any other index adds a column the checker can't name.
+            if func_name == "reset_index" && !self.schema_is_unresolved(&base_schema) {
+                let known = self.schemas.get(&base_schema).cloned().unwrap_or_default();
+                base_schema = match self.returned_expr_columns(&assign.value) {
+                    Some(cols) if cols == known => base_schema,
+                    Some(cols) => self.count_mutation_leg(
                         Some(&base_schema),
                         Some(cols),
                         recv.id.as_str(),
                         current_line,
                         current_col,
-                    );
-                }
+                    ),
+                    None => self.count_open_leg(
+                        Some(&base_schema),
+                        known,
+                        recv.id.as_str(),
+                        current_line,
+                        current_col,
+                    ),
+                };
             }
             for target in &assign.targets {
                 if let Expr::Name(target_name) = target {

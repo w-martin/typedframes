@@ -7,6 +7,28 @@ impl Linter {
         func_name: &str,
         call: &ast::ExprCall,
     ) -> (Option<Vec<String>>, LoadKind) {
+        let (columns, kind) = self.given_load_columns(func_name, call);
+        // polars `row_index_name="i"` puts a column of its own first.
+        let row_index = ["row_index_name", "row_count_name"]
+            .iter()
+            .find_map(|name| {
+                keyword(call, name).and_then(|k| ast_extract::extract_string_literal(&k.value))
+            });
+        let columns = match (columns, row_index) {
+            (Some(mut columns), Some(index)) => {
+                columns.insert(0, index.to_string());
+                Some(columns)
+            }
+            (columns, _) => columns,
+        };
+        (columns, kind)
+    }
+
+    fn given_load_columns(
+        &self,
+        func_name: &str,
+        call: &ast::ExprCall,
+    ) -> (Option<Vec<String>>, LoadKind) {
         for keyword in &call.arguments.keywords {
             if let Some(value) = load_keyword_columns(func_name, keyword) {
                 return value;
@@ -23,7 +45,10 @@ impl Linter {
         // (records orientation), or `DataFrame(records)` where `records` is a name
         // this file's own pre-pass traced back to such a list built via `.append()`
         // in a loop -- see `Linter::dict_list_var_candidates`.
-        if func_name == "DataFrame" {
+        // `from_dict(.., orient="index")` turns the keys into rows.
+        if matches!(func_name, "DataFrame" | "LazyFrame")
+            || (func_name == "from_dict" && keyword(call, "orient").is_none())
+        {
             // A `columns=` that is not a literal list decides the columns, whatever the data names.
             if keyword(call, "columns").is_some() {
                 return (None, LoadKind::File);
@@ -34,15 +59,21 @@ impl Linter {
             }
             match call.arguments.args.first() {
                 Some(Expr::Dict(dict)) => {
-                    let keys: Vec<String> = dict
+                    // `{**extra}` or a computed key: columns the checker can't name.
+                    let keys: Option<Vec<String>> = dict
                         .items
                         .iter()
-                        .filter_map(|item| item.key.as_ref())
-                        .filter_map(|k| ast_extract::extract_string_literal(k))
-                        .map(|s| s.to_string())
+                        .map(|item| {
+                            item.key
+                                .as_ref()
+                                .and_then(|k| ast_extract::extract_string_literal(k))
+                                .map(str::to_string)
+                        })
                         .collect();
-                    if !keys.is_empty() {
-                        return (Some(keys), LoadKind::File);
+                    match keys {
+                        Some(keys) if !keys.is_empty() => return (Some(keys), LoadKind::File),
+                        Some(_) => {}
+                        None => return (None, LoadKind::File),
                     }
                 }
                 Some(Expr::List(list)) => {

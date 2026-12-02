@@ -11,7 +11,9 @@ use crate::constants::{
     SQL_LOAD_FUNCTIONS,
 };
 use crate::errors::{
-    is_line_ignored_in, CODE_ASSUMED_CONSTANT, CODE_DROPPED_UNKNOWN_COLUMN, CODE_LIKELY_TYPO,
+    is_line_ignored_in, CODE_ASSUMED_CONSTANT, CODE_COLUMN_LENGTH_MISMATCH,
+    CODE_COLUMN_ORDER_MISMATCH, CODE_COLUMN_TYPE_MISMATCH, CODE_DROPPED_UNKNOWN_COLUMN,
+    CODE_DUPLICATE_COLUMN, CODE_EXTRA_COLUMN, CODE_LIKELY_TYPO, CODE_MISSING_ATTRIBUTE,
     CODE_MISSING_COLUMN, CODE_READ_BEFORE_ASSIGNMENT, CODE_RESERVED_NAME, CODE_UNKNOWN_COLUMN,
     CODE_UNRESOLVED_SCHEMA, CODE_UNTRACKED_DATAFRAME, CODE_UNVERIFIABLE_COLUMN,
 };
@@ -39,27 +41,41 @@ use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+mod annotated_frames;
 mod annotations;
 mod arguments;
 mod arguments_rows_joins;
 mod assign_targets;
 mod ast_helpers;
+mod attribute_checks;
+mod bindings;
+mod branch_merge;
+mod branches;
 mod call_sites;
+mod chain_columns;
 mod classes;
 mod collectors;
 mod column_assignments;
 mod column_checks;
 mod column_writes;
 mod combining;
+mod constructor_types;
 mod contracts;
 mod cross_file;
 mod derived_columns;
 mod dict_list_bindings;
+mod dtype_checks;
+mod dtype_sources;
+mod dtypes;
+mod duplicates;
 mod entry;
 mod error_ranking;
+mod exact_frames;
 mod expressions;
 mod feast;
 mod forwarders;
+mod frame_combines;
+mod frame_loops;
 mod function_returns;
 mod functions;
 mod groupby;
@@ -68,8 +84,12 @@ mod hints;
 mod import_symbols;
 mod index_bindings;
 mod inplace;
+mod known_tests;
 mod load_assignments;
 mod load_columns;
+mod loop_passes;
+mod loop_reads;
+mod method_columns;
 mod module_imports;
 mod open_after;
 mod open_derivations;
@@ -77,26 +97,32 @@ mod open_frames;
 mod open_writes;
 mod origin_scan;
 mod origins;
+mod pandas_combines;
 mod pandera;
+mod path_bindings;
 mod polars_ops;
 mod reach_visitors;
+mod reductions;
 mod registration;
 mod renames_drops;
 mod reports;
 mod returned;
 mod returned_ops;
+mod row_loops;
 mod schema_classes;
 mod schema_constructors;
 mod selections;
 mod site_counts;
 mod sql_accessors;
 mod stale_legs;
+mod star_contracts;
 mod state;
 mod statements;
 mod string_bindings;
 mod tracking;
 mod untyped_sites;
 
+pub(crate) use annotated_frames::AnnotatedFrame;
 use arguments_rows_joins::*;
 use ast_helpers::*;
 use call_sites::*;

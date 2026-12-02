@@ -297,6 +297,60 @@ fn apply_foreign_writes(
 }
 
 // Final resolution pass, shared by the whole-project and single-file entry points.
+// What every file says about its schemas beyond their columns, unioned project-wide: the first
+// file to define a schema wins, as for `all_schemas`, and an alias two files define differently
+// resolves to neither.
+struct SchemaFacts {
+    exact_schemas: std::collections::HashSet<String>,
+    annotation_aliases: HashMap<String, crate::linter::AnnotatedFrame>,
+    unrequired_columns: HashMap<String, Vec<String>>,
+    schema_dtypes: HashMap<String, ast_extract::DeclaredTable>,
+}
+
+impl SchemaFacts {
+    fn of(files: &HashMap<String, IndexEntry>) -> Self {
+        let mut facts = SchemaFacts {
+            exact_schemas: std::collections::HashSet::new(),
+            annotation_aliases: HashMap::new(),
+            unrequired_columns: HashMap::new(),
+            schema_dtypes: HashMap::new(),
+        };
+        let mut ambiguous = std::collections::HashSet::new();
+        for entry in files.values() {
+            facts
+                .exact_schemas
+                .extend(entry.exact_schemas.iter().cloned());
+            for (name, frame) in &entry.annotation_aliases {
+                match facts.annotation_aliases.get(name) {
+                    Some(seen) if seen != frame => {
+                        ambiguous.insert(name.clone());
+                    }
+                    Some(_) => {}
+                    None => {
+                        facts.annotation_aliases.insert(name.clone(), frame.clone());
+                    }
+                }
+            }
+            for (name, columns) in &entry.unrequired_columns {
+                facts
+                    .unrequired_columns
+                    .entry(name.clone())
+                    .or_insert_with(|| columns.clone());
+            }
+            for (name, table) in &entry.schema_dtypes {
+                facts
+                    .schema_dtypes
+                    .entry(name.clone())
+                    .or_insert_with(|| table.clone());
+            }
+        }
+        facts
+            .annotation_aliases
+            .retain(|name, _| !ambiguous.contains(name));
+        facts
+    }
+}
+
 // Every step here is a fold over the `files` map that was handed in — it never goes
 // looking for more files — so it costs whatever that map contains and nothing more,
 // which is exactly what lets single-file mode reuse it unchanged.
@@ -310,7 +364,8 @@ pub(crate) fn finalise_index(
     apply_foreign_writes(fs, project_root, &mut files);
     let all_schemas = compute_all_schemas(&files);
     let all_schema_locations = compute_all_schema_locations(&files);
-    resolve_param_schema_requires(&mut files, &all_schemas);
+    let facts = SchemaFacts::of(&files);
+    resolve_param_schema_requires(&mut files, &all_schemas, &facts.unrequired_columns);
     resolve_transitive_requires(fs, project_root, &mut files);
     resolve_contract_forwards(fs, project_root, &mut files);
     let method_agreement = if whole_project {
@@ -338,6 +393,10 @@ pub(crate) fn finalise_index(
         files,
         all_schemas,
         all_schema_locations,
+        all_exact_schemas: facts.exact_schemas,
+        all_schema_dtypes: facts.schema_dtypes,
+        all_annotation_aliases: facts.annotation_aliases,
+        all_unrequired_columns: facts.unrequired_columns,
         call_site_errors: governed.call_site_errors,
         resolved_governed: governed.resolved_governed,
         called_functions,

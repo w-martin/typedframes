@@ -63,6 +63,8 @@ impl Linter {
         // would cost O(files) per file, i.e. O(files^2) for a whole-project check.
         let all_schemas = &index.all_schemas;
         let all_schema_locations = &index.all_schema_locations;
+        self.load_schema_facts(index);
+        self.import_annotation_aliases(module, index);
 
         let importer = file_path.map(|p| {
             let p = Path::new(p);
@@ -72,6 +74,7 @@ impl Linter {
                 project_root.join(p)
             }
         });
+        self.import_module_aliases(index, module, project_root, importer.as_deref());
         let import_stmts = top_level_and_type_checking_stmts(module);
         for stmt in import_stmts.iter().copied() {
             let Stmt::ImportFrom(import_from) = stmt else {
@@ -387,5 +390,22 @@ impl Linter {
             }
         }
         ControlFlow::Continue(())
+    }
+
+    // What the project says about schemas beyond their columns: which are matched exactly, and
+    // the dtypes each declares. A schema this file defines itself keeps its own.
+    fn load_schema_facts(&mut self, index: &ProjectIndex) {
+        self.exact_schemas
+            .extend(index.all_exact_schemas.iter().cloned());
+        for (name, columns) in &index.all_unrequired_columns {
+            self.unrequired_columns
+                .entry(name.clone())
+                .or_insert_with(|| columns.clone());
+        }
+        for (name, table) in &index.all_schema_dtypes {
+            self.declared_dtypes
+                .entry(name.clone())
+                .or_insert_with(|| table.clone());
+        }
     }
 }

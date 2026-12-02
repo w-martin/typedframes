@@ -75,7 +75,7 @@ impl ast_visitor::Visitor<'_> for Imports {
 }
 
 // The indexed file `from <dots><name> import ...` in `importer` (or a notebook) loads.
-fn resolve_import(
+pub(super) fn resolve_import(
     fs: &dyn crate::ports::FileSystem,
     index: &ProjectIndex,
     level: u32,

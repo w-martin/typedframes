@@ -253,3 +253,59 @@ impl NameResolver for NoNames {
         Resolved::Unknown
     }
 }
+
+// `stmt` with each read of a name `bound` gives a literal value written as that literal, and of a
+// name `renamed` written as its other name, or `None` when it reads none. Lambdas and
+// comprehensions, which may rebind a name, are left as written.
+pub(crate) fn substitute_names(
+    stmt: &ast::Stmt,
+    bound: &HashMap<String, Value>,
+    renamed: &HashMap<String, String>,
+) -> Option<ast::Stmt> {
+    let substituter = Substituter {
+        bound,
+        renamed,
+        changed: std::cell::Cell::new(false),
+    };
+    let mut copy = stmt.clone();
+    substituter.visit_stmt(&mut copy);
+    substituter.changed.get().then_some(copy)
+}
+
+struct Substituter<'a> {
+    bound: &'a HashMap<String, Value>,
+    renamed: &'a HashMap<String, String>,
+    changed: std::cell::Cell<bool>,
+}
+
+impl Transformer for Substituter<'_> {
+    fn visit_expr(&self, expr: &mut Expr) {
+        match expr {
+            Expr::Name(name) if name.ctx == ExprContext::Load => {
+                if let Some(other) = self.renamed.get(name.id.as_str()) {
+                    name.id = other.as_str().into();
+                    self.changed.set(true);
+                    return;
+                }
+                if let Some(literal) = self
+                    .bound
+                    .get(name.id.as_str())
+                    .and_then(|v| to_expr(v, name.range))
+                {
+                    *expr = literal;
+                    self.changed.set(true);
+                }
+                return;
+            }
+            Expr::Lambda(_)
+            | Expr::ListComp(_)
+            | Expr::SetComp(_)
+            | Expr::DictComp(_)
+            | Expr::Generator(_) => {
+                return;
+            }
+            _ => {}
+        }
+        ast_transformer::walk_expr(self, expr);
+    }
+}

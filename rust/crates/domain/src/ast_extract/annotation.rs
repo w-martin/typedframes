@@ -47,6 +47,21 @@ fn annotated_schema_name(subscript: &ruff_python_ast::ExprSubscript) -> Option<O
     None
 }
 
+/// `Annotated[<frame>, Schema, ...]`: the schema's columns are required and others allowed.
+pub(crate) fn annotation_is_open(expr: &Expr) -> bool {
+    let Expr::Subscript(subscript) = expr else {
+        return false;
+    };
+    let is_annotated = match &*subscript.value {
+        Expr::Name(name) => name.id.as_str() == "Annotated",
+        Expr::Attribute(attr) => attr.attr.as_str() == "Annotated",
+        _ => false,
+    };
+    matches!(&*subscript.slice, Expr::Tuple(tuple)
+        if is_annotated && tuple.elts.len() >= 3
+            && matches!(tuple.elts.last(), Some(Expr::EllipsisLiteral(_))))
+}
+
 fn quoted_dataframe_schema(s: &ruff_python_ast::ExprStringLiteral) -> Option<&str> {
     let text = s.value.to_str();
     if text.contains("DataFrame[") {

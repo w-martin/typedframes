@@ -86,51 +86,69 @@ impl Linter {
         right_cols: &[String],
         call: &ast::ExprCall,
     ) -> Option<PolarsJoin> {
-        let key =
-            |name: &str| keyword(call, name).map(|k| ast_extract::literal_key_columns(&k.value));
-        let (left_keys, right_keys) = match (key("on"), key("left_on"), key("right_on")) {
-            (Some(on), None, None) => (on.clone()?, on?),
-            (None, Some(l), Some(r)) => (l?, r?),
-            _ => return None,
-        };
+        match Self::polars_join_outcome(left_cols, right_cols, call)? {
+            JoinOutcome::Joined(join) => Some(join),
+            JoinOutcome::Duplicate(_) => None,
+        }
+    }
+
+    pub(super) fn polars_join_outcome(
+        left_cols: &[String],
+        right_cols: &[String],
+        call: &ast::ExprCall,
+    ) -> Option<JoinOutcome> {
         let how = match keyword(call, "how").map(|k| &k.value) {
             None => "inner".to_string(),
             Some(Expr::StringLiteral(s)) => s.value.to_str().to_string(),
             Some(_) => return None,
         };
+        let key =
+            |name: &str| keyword(call, name).map(|k| ast_extract::literal_key_columns(&k.value));
+        let (left_keys, right_keys) = match (key("on"), key("left_on"), key("right_on")) {
+            (None, None, None) if how == "cross" => (Vec::new(), Vec::new()),
+            (Some(on), None, None) => (on.clone()?, on?),
+            (None, Some(l), Some(r)) => (l?, r?),
+            _ => return None,
+        };
         // `coalesce=` and `validate=` change which key columns survive.
         if keyword(call, "coalesce").is_some() || call.arguments.args.len() > 1 {
             return None;
         }
-        let columns = match how.as_str() {
-            "semi" | "anti" => left_cols.to_vec(),
-            "inner" | "left" => {
-                let suffix = match keyword(call, "suffix").map(|k| &k.value) {
-                    None => "_right".to_string(),
-                    Some(Expr::StringLiteral(s)) => s.value.to_str().to_string(),
-                    Some(_) => return None,
-                };
-                let mut columns = left_cols.to_vec();
-                for name in right_cols.iter().filter(|c| !right_keys.contains(c)) {
-                    let out = if left_cols.contains(name) {
-                        format!("{name}{suffix}")
-                    } else {
-                        name.clone()
-                    };
-                    if columns.contains(&out) {
-                        return None;
-                    }
-                    columns.push(out);
-                }
-                columns
-            }
+        let suffix = match keyword(call, "suffix").map(|k| &k.value) {
+            None => "_right".to_string(),
+            Some(Expr::StringLiteral(s)) => s.value.to_str().to_string(),
+            Some(_) => return None,
+        };
+        // A full or cross join keeps the right keys too, suffixed where the left has the name.
+        let right_out: Vec<&String> = match how.as_str() {
+            "semi" | "anti" => Vec::new(),
+            "inner" | "left" => right_cols
+                .iter()
+                .filter(|c| !right_keys.contains(c))
+                .collect(),
+            "full" | "cross" => right_cols.iter().collect(),
             _ => return None,
         };
-        Some(PolarsJoin {
+        let mut columns = left_cols.to_vec();
+        for name in right_out {
+            let out = if left_cols.contains(name) {
+                format!("{name}{suffix}")
+            } else {
+                name.clone()
+            };
+            if columns.contains(&out) {
+                return Some(JoinOutcome::Duplicate(JoinClash {
+                    right: name.clone(),
+                    output: out,
+                }));
+            }
+            columns.push(out);
+        }
+        Some(JoinOutcome::Joined(PolarsJoin {
             left_keys,
             right_keys,
             columns,
-        })
+        }))
     }
 
     pub(super) fn apply_polars_frame_op(

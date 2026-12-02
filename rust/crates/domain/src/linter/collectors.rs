@@ -8,6 +8,8 @@ pub(super) struct ContractCollector<'l> {
     pub(super) contracts: HashMap<FnKey, Option<call_contracts::FuncContract>>,
     pub(super) class_methods: HashMap<String, std::collections::HashSet<String>>,
     pub(super) protocols: std::collections::HashSet<String>,
+    // (class, method) for each `@staticmethod`/`@classmethod`, callable through the class.
+    pub(super) class_level: std::collections::HashSet<(String, String)>,
 }
 
 impl ContractCollector<'_> {
@@ -16,6 +18,16 @@ impl ContractCollector<'_> {
             Stmt::FunctionDef(def) => {
                 let key = (self.class.clone(), def.name.to_string());
                 if let Some(class) = &self.class {
+                    let class_level = def.decorator_list.iter().any(|d| {
+                        matches!(
+                            crate::ast_extract::decorator_name(&d.expression),
+                            Some("staticmethod" | "classmethod")
+                        )
+                    });
+                    if class_level {
+                        self.class_level
+                            .insert((class.clone(), def.name.to_string()));
+                    }
                     let methods = self.class_methods.entry(class.clone()).or_default();
                     methods.insert(def.name.to_string());
                     // `self.process = ..` shadows a method of that name on the instance.
@@ -24,8 +36,13 @@ impl ContractCollector<'_> {
                 let linter = self.linter;
                 let contract = call_contracts::binding_of(def, self.class.is_some()).map(|bound| {
                     let (line, _) = linter.source_location(def.range().start());
-                    call_contracts::derive(def, bound, line, &|name| {
-                        linter.schemas.get(name).cloned()
+                    call_contracts::derive(def, bound, line, &|annotation| {
+                        let frame = linter.annotated_frame(annotation)?;
+                        Some(call_contracts::AnnotatedRequirement {
+                            columns: linter.required_columns(&frame.schema)?,
+                            exact: linter.exact_columns(&frame).cloned(),
+                            dtypes: linter.declared_requirement(&frame.schema),
+                        })
                     })
                 });
                 match self.contracts.entry(key.clone()) {
@@ -174,9 +191,25 @@ impl<'v> Visitor<'v> for ContractTargets<'_, '_> {
 }
 
 impl<'a, 'k> ContractTargets<'a, 'k> {
+    fn varargs_function(&self, name: &ast::ExprName) -> Option<&ast::StmtFunctionDef> {
+        self.analysis.called_function(name).filter(|def| {
+            (def.parameters.vararg.is_some() || def.parameters.kwarg.is_some())
+                && self
+                    .module_functions
+                    .contains(&def.range().start().to_u32())
+        })
+    }
+
     fn record_call_target(&mut self, call: &ruff_python_ast::ExprCall) {
         let at = call.func.range().start().to_u32();
         match &*call.func {
+            // A function with `*args`/`**kwargs` binds by its signature, though it can't be
+            // evaluated.
+            Expr::Name(name) if self.varargs_function(name).is_some() => {
+                if let Some(def) = self.varargs_function(name) {
+                    self.out.insert(at, (None, def.name.to_string()));
+                }
+            }
             Expr::Name(name) => match self.analysis.callee_binding(name) {
                 Some(static_eval::CalleeBinding::Function(def))
                     if self

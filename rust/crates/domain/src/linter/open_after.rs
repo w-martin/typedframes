@@ -23,6 +23,25 @@ impl Linter {
             Expr::Attribute(a) => a.attr.as_str(),
             _ => return None,
         };
+        // `pd.DataFrame({**extra, "x": ..})`: the literal keys are certain, the rest unknown.
+        if let (true, Some(Expr::Dict(dict))) = (
+            matches!(callee, "DataFrame" | "LazyFrame"),
+            call.arguments.args.first(),
+        ) {
+            if dict.items.iter().any(|item| item.key.is_none()) {
+                return Some(OpenFrame {
+                    depth: self.block_depth,
+                    written: dict
+                        .items
+                        .iter()
+                        .filter_map(|item| item.key.as_ref())
+                        .filter_map(|k| ast_extract::extract_string_literal(k))
+                        .map(str::to_string)
+                        .collect(),
+                    ..OpenFrame::default()
+                });
+            }
+        }
         // `self.repo.load()`: a method the attribute's class (a Protocol's
         // implementors included) declares to return a frame.
         if let Some(value) = self.open_after_method_attribute_class(call, callee) {

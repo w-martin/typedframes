@@ -174,18 +174,45 @@ pub(crate) struct FuncContract {
     pub(crate) def_line: usize,
     /// The parameter the body-wide first-parameter contract describes.
     pub(crate) loose_param: Option<usize>,
+    /// Each parameter annotated with a schema matched exactly, with that schema's column order.
+    #[serde(default)]
+    pub(crate) exact: Vec<(usize, Vec<String>)>,
+    /// Each parameter annotated with a schema that declares dtypes, with those dtypes.
+    #[serde(default)]
+    pub(crate) dtypes: Vec<(usize, Vec<(String, crate::ast_extract::Declared)>)>,
+    /// What an annotated `*args` requires of each extra positional argument.
+    #[serde(default)]
+    pub(crate) star_args: Option<StarRequirement>,
+    /// What an annotated `**kwargs` requires of each unmatched keyword argument.
+    #[serde(default)]
+    pub(crate) star_kwargs: Option<StarRequirement>,
     #[serde(skip)]
     pub(crate) forwards: Vec<Forward>,
+}
+
+/// The schema an annotated `*args`/`**kwargs` asks of every argument it collects.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct StarRequirement {
+    pub(crate) columns: Vec<String>,
+    pub(crate) exact: Option<Vec<String>>,
+    pub(crate) dtypes: Vec<(String, crate::ast_extract::Declared)>,
 }
 
 impl FuncContract {
     pub(crate) fn has_requirements(&self) -> bool {
         self.requires.iter().any(|r| !r.is_empty())
+            || self.star_args.is_some()
+            || self.star_kwargs.is_some()
     }
 
     /// The same requirement, ignoring where the function is defined.
     pub(crate) fn agrees_with(&self, other: &FuncContract) -> bool {
-        self.signature == other.signature && self.requires == other.requires
+        self.signature == other.signature
+            && self.requires == other.requires
+            && self.exact == other.exact
+            && self.dtypes == other.dtypes
+            && self.star_args == other.star_args
+            && self.star_kwargs == other.star_kwargs
     }
 
     pub(crate) fn add_required(&mut self, param: usize, columns: &[String]) {
@@ -254,25 +281,69 @@ impl<'a> Visitor<'a> for Finder {
     }
 }
 
-/// The contract of `def`. `annotated` gives the columns of a schema named in an annotation.
+/// What a parameter's frame annotation requires: the schema's columns, and its column order
+/// when the schema is matched exactly.
+pub(crate) struct AnnotatedRequirement {
+    pub(crate) columns: Vec<String>,
+    pub(crate) exact: Option<Vec<String>>,
+    pub(crate) dtypes: Vec<(String, crate::ast_extract::Declared)>,
+}
+
+/// The contract of `def`. `annotated` reads a parameter's frame annotation.
 pub(crate) fn derive(
     def: &ast::StmtFunctionDef,
     bound: bool,
     def_line: usize,
-    annotated: &dyn Fn(&str) -> Option<Vec<String>>,
+    annotated: &dyn Fn(&Expr) -> Option<AnnotatedRequirement>,
 ) -> FuncContract {
     let signature = Signature::of(def, bound);
     let mut requires = vec![Vec::new(); signature.len()];
-    let loose_param = loose_first_param(def, annotated).and_then(|(name, columns)| {
+    let loose_param = loose_first_param(def, annotated).and_then(|(name, columns, _)| {
         let index = (0..signature.len()).find(|&i| signature.name(i) == name)?;
         requires[index] = columns;
         Some(index)
     });
+    let mut exact = Vec::new();
+    let mut dtypes = Vec::new();
+    let parameters = &def.parameters;
+    for p in parameters
+        .posonlyargs
+        .iter()
+        .chain(parameters.args.iter())
+        .chain(parameters.kwonlyargs.iter())
+    {
+        let Some(index) =
+            (0..signature.len()).find(|&i| signature.name(i) == p.parameter.name.as_str())
+        else {
+            continue;
+        };
+        let Some(requirement) = p.parameter.annotation.as_deref().and_then(annotated) else {
+            continue;
+        };
+        if Some(index) != loose_param {
+            for column in requirement.columns {
+                if !requires[index].contains(&column) {
+                    requires[index].push(column);
+                }
+            }
+            requires[index].sort();
+        }
+        if let Some(order) = requirement.exact {
+            exact.push((index, order));
+        }
+        if !requirement.dtypes.is_empty() {
+            dtypes.push((index, requirement.dtypes));
+        }
+    }
     let mut contract = FuncContract {
         signature,
         requires,
         def_line,
         loose_param,
+        exact,
+        dtypes,
+        star_args: star_requirement(parameters.vararg.as_deref(), annotated),
+        star_kwargs: star_requirement(parameters.kwarg.as_deref(), annotated),
         forwards: Vec::new(),
     };
     let names: Vec<String> = (0..contract.signature.len())
@@ -287,13 +358,25 @@ pub(crate) fn derive(
     contract
 }
 
+fn star_requirement(
+    parameter: Option<&ast::Parameter>,
+    annotated: &dyn Fn(&Expr) -> Option<AnnotatedRequirement>,
+) -> Option<StarRequirement> {
+    let requirement = annotated(parameter?.annotation.as_deref()?)?;
+    Some(StarRequirement {
+        columns: requirement.columns,
+        exact: requirement.exact,
+        dtypes: requirement.dtypes,
+    })
+}
+
 // The first parameter's body-wide contract: columns subscripted off it or a name derived
 // from it, minus the names the body creates. Only a straight-line body counts, where every
 // read runs on each call; a schema annotation replaces the scan.
 fn loose_first_param(
     def: &ast::StmtFunctionDef,
-    annotated: &dyn Fn(&str) -> Option<Vec<String>>,
-) -> Option<(String, Vec<String>)> {
+    annotated: &dyn Fn(&Expr) -> Option<AnnotatedRequirement>,
+) -> Option<(String, Vec<String>, Option<AnnotatedRequirement>)> {
     let mut candidates = def
         .parameters
         .posonlyargs
@@ -313,20 +396,15 @@ fn loose_first_param(
             contract::analyze_stmt_for_contract(stmt, &mut tainted, &mut required, &mut delegates);
         }
     }
-    if let Some(columns) = first
-        .parameter
-        .annotation
-        .as_ref()
-        .and_then(|a| crate::ast_extract::extract_schema_from_annotation(a))
-        .and_then(annotated)
-    {
-        required = columns;
+    let requirement = first.parameter.annotation.as_deref().and_then(annotated);
+    if let Some(requirement) = &requirement {
+        required = requirement.columns.clone();
     }
     let created = contract::created_names(&def.body);
     required.retain(|column| !created.contains(column));
     required.sort();
     required.dedup();
-    Some((name, required))
+    Some((name, required, requirement))
 }
 
 /// Whether every statement of `body` runs on each call: simple statements only, a `return`

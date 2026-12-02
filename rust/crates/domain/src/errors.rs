@@ -32,6 +32,18 @@ pub(crate) const CODE_READ_BEFORE_ASSIGNMENT: &str = "column-read-before-assignm
 // A column read once on a frame whose columns are unknown, named nowhere else in the file,
 // and one slip away from exactly one name the code does mention. A warning: it is a guess.
 pub(crate) const CODE_LIKELY_TYPO: &str = "likely-column-typo";
+// polars raises on two outputs of one call with the same name; named as pyrefly names it.
+pub(crate) const CODE_DUPLICATE_COLUMN: &str = "duplicate-column";
+// A literal constructor polars' strict inference rejects, and (with dtypes) a frame whose known
+// column dtype differs from the one a schema declares. Named as pyrefly names it.
+pub(crate) const CODE_COLUMN_TYPE_MISMATCH: &str = "column-type-mismatch";
+// A frame matched exactly against a schema in pyrefly's own form (no trailing `...`) that has a
+// column the schema does not declare, or the declared columns in another order.
+pub(crate) const CODE_EXTRA_COLUMN: &str = "extra-column";
+// Literal list columns of different lengths in one polars constructor.
+pub(crate) const CODE_COLUMN_LENGTH_MISMATCH: &str = "column-length-mismatch";
+pub(crate) const CODE_COLUMN_ORDER_MISMATCH: &str = "column-order-mismatch";
+pub(crate) const CODE_MISSING_ATTRIBUTE: &str = "missing-attribute";
 
 /// Whether the source line at `line` (1-indexed) of `lines` carries a
 /// `# typedframes: ignore` or `# typedframes: ignore[code]` comment.

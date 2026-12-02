@@ -288,6 +288,9 @@ impl Linter {
             cols.push(col_name.to_string());
             let new_schema =
                 self.count_mutation_leg(Some(&schema_name), Some(cols), recv, line, col);
+            if self.schema_set_exact(&schema_name) {
+                self.exact_sets.insert(new_schema.clone());
+            }
             self.variables.insert(recv.to_string(), (new_schema, line));
         }
     }
@@ -306,7 +309,10 @@ fn inplace_method_columns(
         "drop" => match inplace_drop_columns(call) {
             InplaceColumns::Unchanged => Some(base),
             InplaceColumns::Edit(dropped) => {
-                for col_name in dropped.iter().filter(|c| !base.contains(c)) {
+                let ignored = keyword(call, "errors").is_some_and(|k| {
+                    ast_extract::extract_string_literal(&k.value) == Some("ignore")
+                });
+                for col_name in dropped.iter().filter(|c| !ignored && !base.contains(c)) {
                     errors.push(LintError {
                         line,
                         col,

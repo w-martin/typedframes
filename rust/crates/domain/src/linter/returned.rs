@@ -74,8 +74,61 @@ impl Linter {
                 }
             }
         }
+        if method == "concat" {
+            return self.returned_concat_columns(call, attr);
+        }
         // `pl.from_pandas(frame)` carries the columns of `frame`.
         self.returned_reshaping_method_columns(call, attr, method)
+    }
+
+    // `pl.concat([..])`: stacked vertically, the frames' shared columns; side by side, each
+    // frame's columns in turn (polars raises on a repeated name).
+    fn returned_concat_columns(
+        &self,
+        call: &ruff_python_ast::ExprCall,
+        attr: &ruff_python_ast::ExprAttribute,
+    ) -> Option<Vec<String>> {
+        if !matches!(&*attr.value, Expr::Name(m) if matches!(m.id.as_str(), "pl" | "polars")) {
+            return match &*attr.value {
+                Expr::Name(m) if matches!(m.id.as_str(), "pd" | "pandas") => {
+                    self.pandas_concat_columns(call)
+                }
+                _ => None,
+            };
+        }
+        let Expr::List(list) = call.arguments.args.first()? else {
+            return None;
+        };
+        let how = match keyword(call, "how") {
+            None => "vertical",
+            Some(k) => ast_extract::extract_string_literal(&k.value)?,
+        };
+        let mut frames = Vec::new();
+        for frame in &list.elts {
+            frames.push(self.returned_expr_columns(frame)?);
+        }
+        match how {
+            "vertical" => {
+                let first = frames.first()?;
+                frames.iter().all(|f| f == first).then(|| first.clone())
+            }
+            "horizontal" => {
+                let columns: Vec<String> = frames.into_iter().flatten().collect();
+                let mut seen = std::collections::HashSet::new();
+                columns.iter().all(|c| seen.insert(c)).then_some(columns)
+            }
+            // Every column of any frame, in the order first seen.
+            "diagonal" | "diagonal_relaxed" => {
+                let mut columns: Vec<String> = Vec::new();
+                for column in frames.into_iter().flatten() {
+                    if !columns.contains(&column) {
+                        columns.push(column);
+                    }
+                }
+                Some(columns)
+            }
+            _ => None,
+        }
     }
 
     fn returned_reshaping_method_columns(
@@ -90,7 +143,7 @@ impl Linter {
             return self.returned_expr_columns(call.arguments.args.first()?);
         }
         if method == "select" {
-            return Self::selected_columns(call);
+            return Self::selected_columns(call).or_else(|| self.excluding_select(call, attr));
         }
         if matches!(method, "agg" | "aggregate") {
             return Self::series_agg_list(call, false)
@@ -197,6 +250,9 @@ impl Linter {
         attr: &ruff_python_ast::ExprAttribute,
         method: &str,
     ) -> Option<Vec<String>> {
+        if let Some(columns) = self.returned_reduction_columns(call, attr, method) {
+            return Some(columns);
+        }
         if method == "reset_index"
             && call.arguments.args.is_empty()
             && call.arguments.keywords.is_empty()
@@ -256,6 +312,17 @@ impl Linter {
                 apply_edits(&base, &[ColumnEdit::Remove(dropped)])
             }
             "add_prefix" | "add_suffix" => returned_affixed_columns(call, method, &base),
+            "hstack"
+                if self.is_polars_receiver(receiver) && keyword(call, "in_place").is_none() =>
+            {
+                let (other, _) = self.expr_frame_columns(call.arguments.args.first()?)?;
+                if other.iter().any(|c| base.contains(c)) {
+                    return None;
+                }
+                let mut columns = base.clone();
+                columns.extend(other);
+                Some(columns)
+            }
             "merge" => self.returned_merge_columns(call, &base),
             "join" if self.is_polars_receiver(receiver) => self.returned_join_columns(call, &base),
             "with_columns" => {

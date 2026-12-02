@@ -48,11 +48,14 @@ impl Linter {
                     // schema -- validating old_col names
                     // against it would falsely report every
                     // renamed column as nonexistent.
+                    // polars `rename(.., strict=False)` skips a missing name.
+                    let not_strict = keyword(call, "strict")
+                        .is_some_and(|k| matches!(&k.value, Expr::BooleanLiteral(b) if !b.value));
                     let new_cols = check_renamed_columns_exist(
                         errors,
                         current_line,
                         current_col,
-                        base_unresolved,
+                        base_unresolved || not_strict,
                         base_cols,
                         mapping,
                         schema_display,
@@ -121,15 +124,18 @@ impl Linter {
         attr: &ruff_python_ast::ExprAttribute,
         call: &ruff_python_ast::ExprCall,
     ) {
-        if let Expr::Name(recv) = &*attr.value {
-            if let Some(col_name) = call
-                .arguments
-                .args
-                .get(1)
-                .and_then(|a| ast_extract::extract_string_literal(a))
-            {
+        let Expr::Name(recv) = &*attr.value else {
+            return;
+        };
+        let Some(name) = super::open_writes::inserted_column(call) else {
+            return;
+        };
+        match ast_extract::extract_string_literal(name) {
+            Some(col_name) => {
                 self.add_column_inplace(recv.id.as_str(), col_name, current_line, current_col);
             }
+            // `insert(0, name, ..)` under a computed name adds a column the checker can't name.
+            None => self.record_dynamic_column_write(recv.id.as_str(), current_line, current_col),
         }
     }
 
@@ -182,7 +188,12 @@ impl Linter {
                 // schema -- validating a drop against it
                 // would falsely report every dropped
                 // column as nonexistent.
-                if !base_unresolved {
+                // polars raises on a missing name: `check_method_column_arguments` reports it.
+                // pandas `errors="ignore"` skips a missing name.
+                let ignored = keyword(call, "errors").is_some_and(|k| {
+                    ast_extract::extract_string_literal(&k.value) == Some("ignore")
+                });
+                if !base_unresolved && !ignored && !self.is_polars_receiver(&attr.value) {
                     errors.extend(self.unknown_dropped_columns(
                         (current_line, current_col),
                         &dropped_cols,

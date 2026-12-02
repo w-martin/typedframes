@@ -10,9 +10,26 @@ impl Linter {
         col: usize,
         errors: &mut Vec<LintError>,
     ) {
+        if let Some((shifted, contract, origin)) = self.unbound_method_call(call) {
+            self.check_contract_call(&shifted, call, contract, origin, (line, col), errors);
+            return;
+        }
         let Some((contract, origin)) = self.call_contract(call) else {
             return;
         };
+        self.check_contract_call(call, call, contract, origin, (line, col), errors);
+    }
+
+    // `call` against `contract`; `site` is the call as written, for the once-per-call guard.
+    fn check_contract_call(
+        &self,
+        call: &ast::ExprCall,
+        site: &ast::ExprCall,
+        contract: &call_contracts::FuncContract,
+        origin: &String,
+        (line, col): (usize, usize),
+        errors: &mut Vec<LintError>,
+    ) {
         if !contract.has_requirements() {
             return;
         }
@@ -22,7 +39,7 @@ impl Linter {
         let Some(bound) = contract.signature.bind(&shape) else {
             return;
         };
-        if let ControlFlow::Break(_) = self.already_checked_call(call) {
+        if let ControlFlow::Break(_) = self.already_checked_call(site) {
             return;
         }
         let arguments = call
@@ -30,8 +47,17 @@ impl Linter {
             .args
             .iter()
             .chain(call.arguments.keywords.iter().map(|k| &k.value));
-        for (argument, param) in arguments.zip(bound) {
+        let positional = call.arguments.args.len();
+        for (index, (argument, param)) in arguments.zip(bound).enumerate() {
             let Some(param) = param else {
+                let star = if index < positional {
+                    contract.star_args.as_ref()
+                } else {
+                    contract.star_kwargs.as_ref()
+                };
+                if let Some(star) = star {
+                    self.check_star_argument(star, argument, origin, (line, col), errors);
+                }
                 continue;
             };
             let required = &contract.requires[param];
@@ -39,12 +65,25 @@ impl Linter {
                 continue;
             }
             let Some((available, index_levels, arg_label)) = self.argument_columns(argument) else {
+                // Dtypes may be known where the full column list is not (`schema_overrides=`).
+                self.check_argument_dtypes(contract, param, argument, origin, (line, col), errors);
                 continue;
             };
             let missing: Vec<&String> = required
                 .iter()
                 .filter(|c| !available.contains(c) && !index_levels.contains(c))
                 .collect();
+            if missing.is_empty() {
+                let fit = exact_frames::FrameFit {
+                    label: &arg_label,
+                    target: format!("passed to {origin}"),
+                    at: (line, col),
+                };
+                if let Some((_, order)) = contract.exact.iter().find(|(p, _)| *p == param) {
+                    self.check_exact_fit(argument, &available, order, &fit, errors);
+                }
+                self.check_argument_dtypes(contract, param, argument, origin, (line, col), errors);
+            }
             let (missing_str, as_param) = match missing_columns_error(contract, param, missing) {
                 Some(value) => value,
                 None => continue,
@@ -65,6 +104,30 @@ impl Linter {
                 severity: "error".to_string(),
             });
         }
+    }
+
+    fn check_argument_dtypes(
+        &self,
+        contract: &call_contracts::FuncContract,
+        param: usize,
+        argument: &Expr,
+        origin: &str,
+        at: (usize, usize),
+        errors: &mut Vec<LintError>,
+    ) {
+        let Some((_, dtypes)) = contract.dtypes.iter().find(|(p, _)| *p == param) else {
+            return;
+        };
+        let label = match argument {
+            Expr::Name(name) => name.id.to_string(),
+            _ => "the frame".to_string(),
+        };
+        let fit = exact_frames::FrameFit {
+            label: &label,
+            target: format!("passed to {origin}"),
+            at,
+        };
+        self.check_dtype_fit(argument, dtypes, &fit, errors);
     }
 
     // The columns a call argument is known to have, its index levels, and how to name it in a
@@ -137,6 +200,11 @@ impl Linter {
                         .get(&call.func.range().start().to_u32())
                     {
                         self.contracts.get(key)
+                    } else if self.is_class_level_method(base.id.as_str(), attr.attr.as_str()) {
+                        // `Class.static_method(frame)` / `Class.class_method(frame)`, also one a
+                        // base class defines.
+                        let key = self.method_contract_key(base.id.as_str(), attr.attr.as_str())?;
+                        self.contracts.get(&key)
                     } else {
                         let class = self.receiver_classes.get(base.id.as_str())?;
                         self.receiver_method_contract(class, attr.attr.as_str())
@@ -174,7 +242,7 @@ impl Linter {
     // The contract key of the method `self.<method>` reaches in an instance of `class`: the
     // nearest class in its chain that defines it, when every class before that one is known
     // not to, and no subclass in this file overrides it with a different requirement.
-    fn method_contract_key(&self, class: &str, method: &str) -> Option<FnKey> {
+    pub(super) fn method_contract_key(&self, class: &str, method: &str) -> Option<FnKey> {
         let memo_key = (Some(class.to_string()), method.to_string());
         if let Some(done) = self.method_contract_memo.borrow().get(&memo_key) {
             return done.clone();
@@ -253,6 +321,7 @@ impl Linter {
             contracts: HashMap::new(),
             class_methods: HashMap::new(),
             protocols: std::collections::HashSet::new(),
+            class_level: std::collections::HashSet::new(),
         };
         for stmt in &module.body {
             collector.stmt(stmt);
@@ -261,8 +330,10 @@ impl Linter {
             contracts: collected,
             class_methods,
             protocols,
+            class_level,
             ..
         } = collector;
+        self.class_level_methods = class_level;
         self.class_method_names = class_methods;
         self.protocol_classes = protocols;
         self.subclasses.clear();

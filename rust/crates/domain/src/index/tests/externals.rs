@@ -84,6 +84,10 @@ fn test_should_never_treat_a_first_party_module_as_an_external_candidate() {
         IndexEntry {
             schemas: HashMap::new(),
             schema_locations: HashMap::new(),
+            exact_schemas: Default::default(),
+            schema_dtypes: HashMap::new(),
+            annotation_aliases: HashMap::new(),
+            unrequired_columns: HashMap::new(),
             functions: HashMap::new(),
             exports: Vec::new(),
             imports: HashMap::new(),

@@ -87,7 +87,8 @@ fn indexer_kind(slice: &Expr) -> Kind {
 }
 
 // The receiver and columns of a subscript write into a frame: `df["c"] = ...`,
-// `df[["a", "b"]] = ...`, `df.loc[rows, "c"] = ...`, `df.loc[rows, ["a", "b"]] = ...`.
+// `df[["a", "b"]] = ...`, `df.loc[rows, "c"] = ...`, `df.loc[rows, ["a", "b"]] = ...`,
+// `df.at[row, "c"] = ...`.
 pub(crate) fn column_write_target(target: &Expr) -> Option<(String, Vec<String>)> {
     let Expr::Subscript(subscript) = target else {
         return None;
@@ -99,7 +100,7 @@ pub(crate) fn column_write_target(target: &Expr) -> Option<(String, Vec<String>)
     };
     match &*subscript.value {
         Expr::Name(recv) => Some((recv.id.to_string(), columns_of(&subscript.slice)?)),
-        Expr::Attribute(indexer) if indexer.attr.as_str() == "loc" => {
+        Expr::Attribute(indexer) if matches!(indexer.attr.as_str(), "loc" | "at") => {
             let Expr::Name(recv) = &*indexer.value else {
                 return None;
             };
@@ -132,7 +133,7 @@ pub(crate) fn dynamic_column_write_receiver(target: &Expr) -> Option<(String, &E
         Expr::Name(recv) => {
             is_computed(&subscript.slice).then(|| (recv.id.to_string(), &*subscript.slice))
         }
-        Expr::Attribute(indexer) if indexer.attr.as_str() == "loc" => {
+        Expr::Attribute(indexer) if matches!(indexer.attr.as_str(), "loc" | "at") => {
             let (Expr::Name(recv), Expr::Tuple(indexers)) = (&*indexer.value, &*subscript.slice)
             else {
                 return None;

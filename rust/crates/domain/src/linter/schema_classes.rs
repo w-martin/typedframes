@@ -96,7 +96,34 @@ impl Linter {
             _ => false,
         });
 
+        if is_schema || ast_extract::dtype_class_columns(class_def).is_some() {
+            let mut declared = ast_extract::DeclaredTable::new();
+            for base in class_def.bases() {
+                if let Some(inherited) = base
+                    .as_name_expr()
+                    .and_then(|n| self.declared_dtypes.get(n.id.as_str()))
+                {
+                    declared.extend(inherited.clone());
+                }
+            }
+            declared.extend(ast_extract::class_declared_dtypes(class_def));
+            self.declared_dtypes
+                .insert(class_def.name.to_string(), declared);
+            let mut unrequired = Vec::new();
+            for base in class_def.bases() {
+                if let Some(inherited) = base
+                    .as_name_expr()
+                    .and_then(|n| self.unrequired_columns.get(n.id.as_str()))
+                {
+                    unrequired.extend(inherited.iter().cloned());
+                }
+            }
+            unrequired.extend(ast_extract::class_unrequired_columns(class_def));
+            self.unrequired_columns
+                .insert(class_def.name.to_string(), unrequired);
+        }
         if is_schema {
+            self.exact_schemas.remove(class_def.name.as_str());
             // Collect inherited columns first (multiple-inheritance support).
             // Each named base that is already registered as a schema contributes
             // its columns; later bases can shadow earlier ones by appending, but
@@ -119,6 +146,14 @@ impl Linter {
             // ("rename the column"), but a mapped class's column names come
             // from an external database schema the user doesn't control.
             self.schemas.insert(class_def.name.to_string(), columns);
+            self.schema_locations.insert(
+                class_def.name.to_string(),
+                (self.file_display.clone(), class_def_line),
+            );
+        } else if let Some(columns) = ast_extract::dtype_class_columns(class_def) {
+            let names = columns.into_iter().map(|(name, _)| name).collect();
+            self.schemas.insert(class_def.name.to_string(), names);
+            self.exact_schemas.insert(class_def.name.to_string());
             self.schema_locations.insert(
                 class_def.name.to_string(),
                 (self.file_display.clone(), class_def_line),

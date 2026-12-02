@@ -161,6 +161,23 @@ impl<'a> Analysis<'a> {
     /// The single function or import the name `callee` refers to at this occurrence: bound
     /// once in its scope, in a namespace nothing can rewrite behind the bindings' backs, and
     /// (for a function) undecorated and not `async`.
+    /// The one function `callee` names, whatever its parameters (a call contract binds `*args`
+    /// and `**kwargs`, which `callee_binding`'s evaluation cannot).
+    pub(crate) fn called_function(
+        &self,
+        callee: &ast::ExprName,
+    ) -> Option<&'a ast::StmtFunctionDef> {
+        let key = self
+            .occurrence_group
+            .get(&callee.range().start())?
+            .as_ref()?;
+        let group = self.groups.get(key)?;
+        if group.bindings != 1 || (key.0 == 0 && self.dynamic_namespace) {
+            return None;
+        }
+        group.function.filter(|def| !def.is_async)
+    }
+
     pub(crate) fn callee_binding(&self, callee: &ast::ExprName) -> Option<CalleeBinding<'a>> {
         let key = self
             .occurrence_group

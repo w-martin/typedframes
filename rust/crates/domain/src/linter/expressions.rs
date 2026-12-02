@@ -9,6 +9,15 @@ impl Linter {
             Expr::Call(call) => self.visit_call(errors, call),
             Expr::Dict(dict) => self.visit_dict(errors, dict),
             Expr::Lambda(lambda) => self.visit_lambda(errors, lambda),
+            // `df["a"] if "a" in df.columns else None`: only the branch that runs is read.
+            Expr::If(ternary) if self.known_test(&ternary.test).is_some() => {
+                self.visit_expr(&ternary.test, errors);
+                let taken = match self.known_test(&ternary.test) {
+                    Some(true) => &ternary.body,
+                    _ => &ternary.orelse,
+                };
+                self.visit_expr(taken, errors);
+            }
             Expr::ListComp(comp) => {
                 self.visit_comprehension(&comp.generators, &[&comp.elt], errors)
             }
@@ -56,7 +65,16 @@ impl Linter {
     }
 
     fn visit_call(&self, errors: &mut Vec<LintError>, call: &ruff_python_ast::ExprCall) {
+        if let Expr::Attribute(method) = &*call.func {
+            self.check_accessor_dtype(method, errors);
+        }
         self.check_frame_method_arguments(call, errors);
+        self.check_duplicate_outputs(call, errors);
+        self.check_constructor_types(call, errors);
+        self.check_frame_combinations(call, errors);
+        self.check_polars_group_reduction(call, errors);
+        self.check_pandas_combination(call, errors);
+        self.check_method_column_arguments(call, errors);
         // `print(f(frame).shape)`: a contract call nested in another expression.
         if !self.contracts.is_empty() || !self.method_agreement.is_empty() {
             let (line, col) = self.source_location(call.range().start());
@@ -84,7 +102,11 @@ impl Linter {
     fn visit_attribute(&self, errors: &mut Vec<LintError>, attr: &ruff_python_ast::ExprAttribute) {
         if let Expr::Name(name) = &*attr.value {
             self.visit_attribute_of_name(errors, attr, name);
+            if !self.row_frames.is_empty() {
+                self.check_row_attribute(attr, errors);
+            }
         }
+        self.check_accessor_dtype(attr, errors);
         self.visit_expr(&attr.value, errors);
     }
 
@@ -96,62 +118,6 @@ impl Linter {
     ) {
         if let Some((schema_name, defined_line)) = self.variables.get(name.id.as_str()) {
             self.check_schema_attribute(errors, attr, schema_name, defined_line);
-        }
-    }
-
-    fn check_schema_attribute(
-        &self,
-        errors: &mut Vec<LintError>,
-        attr: &ruff_python_ast::ExprAttribute,
-        schema_name: &String,
-        defined_line: &usize,
-    ) {
-        let attr_name = attr.attr.as_str();
-        if !RESERVED_METHODS.contains(&attr_name) {
-            self.check_attribute_column(errors, attr, schema_name, defined_line, attr_name);
-        }
-    }
-
-    fn check_attribute_column(
-        &self,
-        errors: &mut Vec<LintError>,
-        attr: &ruff_python_ast::ExprAttribute,
-        schema_name: &String,
-        defined_line: &usize,
-        attr_name: &str,
-    ) {
-        if self.schema_is_unresolved(schema_name) {
-            let (line, col) = self.source_location(attr.range().start());
-            if !self.is_known_on_open_leg(schema_name, attr_name)
-                && self.first_unverifiable_report(schema_name)
-            {
-                errors.push(LintError {
-                    line,
-                    col,
-                    code: CODE_UNVERIFIABLE_COLUMN.to_string(),
-                    message: self.unverifiable_message(attr_name, schema_name),
-                    severity: "warning".to_string(),
-                });
-            }
-        } else if let Some(columns) = self.schemas.get(schema_name) {
-            if !self.schema_has_column(schema_name, attr_name) {
-                let (line, col) = self.source_location(attr.range().start());
-                let schema_display = self.schema_display(schema_name, *defined_line);
-                let mut message = format!(
-                    "Column '{}' does not exist in {}",
-                    attr_name, schema_display
-                );
-                if let Some(suggestion) = find_best_match(attr_name, columns) {
-                    message.push_str(&format!(" (did you mean '{}'?)", suggestion));
-                }
-                errors.push(LintError {
-                    line,
-                    col,
-                    code: CODE_UNKNOWN_COLUMN.to_string(),
-                    message,
-                    severity: "error".to_string(),
-                });
-            }
         }
     }
 
@@ -188,10 +154,46 @@ impl Linter {
         errors: &mut Vec<LintError>,
         subscript: &ruff_python_ast::ExprSubscript,
     ) {
-        if let Expr::Name(name) = &*subscript.value {
-            self.check_subscript_of_name(errors, subscript, name);
+        match &*subscript.value {
+            Expr::Name(name) => {
+                self.check_subscript_of_name(errors, subscript, name);
+                if !self.row_frames.is_empty() {
+                    self.check_row_subscript(subscript, errors);
+                }
+            }
+            Expr::Call(_) | Expr::Subscript(_) => self.check_chained_subscript(errors, subscript),
+            _ => {}
         }
         self.check_column_list_read(errors, subscript);
+    }
+
+    // `df.sort("a")["zz"]`, `df[df["a"] > 1]["zz"]`: a column of a frame no name holds. A
+    // column's own subscript (`df["a"]["x"]`) indexes a Series, not a frame.
+    fn check_chained_subscript(
+        &self,
+        errors: &mut Vec<LintError>,
+        subscript: &ruff_python_ast::ExprSubscript,
+    ) {
+        let Some(column) = ast_extract::extract_string_literal(&subscript.slice) else {
+            return;
+        };
+        if let Expr::Subscript(inner) = &*subscript.value {
+            if ast_extract::extract_string_literal(&inner.slice).is_some() {
+                return;
+            }
+        }
+        let Some((columns, display)) = self.expr_frame_columns(&subscript.value) else {
+            return;
+        };
+        if !columns.iter().any(|c| c == column) {
+            self.report_unknown_column(
+                column,
+                &columns,
+                &display,
+                subscript.range().start(),
+                errors,
+            );
+        }
     }
 
     fn check_subscript_of_name(
@@ -319,7 +321,7 @@ impl Linter {
         pair: &ruff_python_ast::ExprTuple,
     ) {
         if let (true, Expr::Name(frame), [_, columns]) = (
-            indexer.attr.as_str() == "loc",
+            matches!(indexer.attr.as_str(), "loc" | "at"),
             &*indexer.value,
             pair.elts.as_slice(),
         ) {
@@ -373,6 +375,9 @@ impl Linter {
         }
         for body in bodies {
             self.visit_expr(body, errors);
+        }
+        if let Some(reads) = self.literal_comprehension(generators) {
+            self.check_loop_reads(bodies, &reads, errors);
         }
     }
 }

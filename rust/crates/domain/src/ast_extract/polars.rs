@@ -20,42 +20,123 @@ pub(crate) fn assign_output_names(call: &ast::ExprCall) -> Option<Vec<String>> {
     Some(names)
 }
 
-/// The name a polars expression outputs: its `.alias("name")`, else the column its chain
-/// starts from (`pl.col("a").sum()` is `a`). `None` when the name can't be read
-/// statically -- an expression over several columns, a renaming namespace, `pl.all()`.
+/// The name a polars expression outputs, by polars' own rules: its `.alias("name")`, else
+/// the leftmost operand's name (`pl.col("a") * 2` and `pl.col("a").sum()` are `a`,
+/// `2 * pl.col("a")` and `pl.lit(2)` are `literal`), else a `when`'s first `then`. `None`
+/// when the name can't be read statically -- `pl.all()`, a renaming namespace, a variable.
 pub(crate) fn pl_expr_output_name(expr: &Expr) -> Option<String> {
     if let Some(name) = extract_pl_col_name(expr) {
-        return Some(name);
+        // `pl.col("a", "b")` outputs both.
+        let single = matches!(expr, Expr::Call(c) if c.arguments.args.len() == 1);
+        return single.then_some(name);
     }
+    match expr {
+        // `2 * pl.col("a")` runs `Expr.__rmul__`, which polars names `literal`.
+        Expr::BinOp(binop) if is_scalar_literal(&binop.left) => {
+            pl_expr_output_name(&binop.right).map(|_| LITERAL_NAME.to_string())
+        }
+        Expr::BinOp(binop) => pl_expr_output_name(&binop.left),
+        Expr::UnaryOp(unary) if !matches!(unary.op, ast::UnaryOp::Not) => {
+            pl_expr_output_name(&unary.operand)
+        }
+        // `1 < pl.col("a")` is reflected to `pl.col("a") > 1`.
+        Expr::Compare(compare) if compare.operands.len() == 2 => {
+            if is_scalar_literal(compare.first_operand()) {
+                pl_expr_output_name(compare.second_operand())
+            } else {
+                pl_expr_output_name(compare.first_operand())
+            }
+        }
+        Expr::Call(call) => call_output_name(call),
+        _ => None,
+    }
+}
+
+const LITERAL_NAME: &str = "literal";
+
+/// A method after which the expression's name can't be read: the pre-1.0 spellings of the
+/// `.name` namespace, and `pipe`, which hands the expression to a function.
+pub(crate) fn method_hides_name(method: &str) -> bool {
+    matches!(
+        method,
+        "suffix" | "prefix" | "map_alias" | "keep_name" | "pipe"
+    )
+}
+
+/// A namespace whose methods rename (`.name.suffix`, `.struct.field`, `.meta.undo_aliases`).
+pub(crate) fn namespace_renames(namespace: &str) -> bool {
+    matches!(namespace, "name" | "struct" | "meta")
+}
+
+fn call_output_name(call: &ast::ExprCall) -> Option<String> {
+    match &*call.func {
+        Expr::Name(n) if n.id.as_str() == "abs" && call.arguments.args.len() == 1 => {
+            pl_expr_output_name(&call.arguments.args[0])
+        }
+        Expr::Name(n) if n.id.as_str() == "lit" => Some(LITERAL_NAME.to_string()),
+        Expr::Attribute(attr) if is_polars_module(&attr.value) => {
+            (attr.attr.as_str() == "lit").then(|| LITERAL_NAME.to_string())
+        }
+        Expr::Attribute(attr) => match attr.attr.as_str() {
+            "alias" => Some(extract_string_literal(call.arguments.args.first()?)?.to_string()),
+            "then" if is_pl_when_call(&attr.value) => then_value_name(call.arguments.args.first()?),
+            method if method_hides_name(method) => None,
+            _ => method_receiver_name(&attr.value),
+        },
+        _ => None,
+    }
+}
+
+// The receiver of a method keeps its name, through a namespace (`.str`, `.dt`) but not one
+// that renames.
+fn method_receiver_name(receiver: &Expr) -> Option<String> {
+    match receiver {
+        Expr::Attribute(a) if namespace_renames(a.attr.as_str()) => None,
+        Expr::Attribute(a) => method_receiver_name(&a.value),
+        Expr::Name(_) => None,
+        other => pl_expr_output_name(other),
+    }
+}
+
+// `then("b")` parses the string as a column name; any other scalar is a literal.
+fn then_value_name(value: &Expr) -> Option<String> {
+    if let Some(name) = extract_string_literal(value) {
+        return Some(name.to_string());
+    }
+    if is_scalar_literal(value) {
+        return Some(LITERAL_NAME.to_string());
+    }
+    pl_expr_output_name(value)
+}
+
+fn is_polars_module(expr: &Expr) -> bool {
+    matches!(expr, Expr::Name(n) if matches!(n.id.as_str(), "pl" | "polars"))
+}
+
+fn is_pl_when_call(expr: &Expr) -> bool {
     let Expr::Call(call) = expr else {
-        return None;
+        return false;
     };
-    let Expr::Attribute(attr) = &*call.func else {
-        return None;
-    };
-    if attr.attr.as_str() == "alias" {
-        return Some(extract_string_literal(call.arguments.args.first()?)?.to_string());
+    match &*call.func {
+        Expr::Attribute(attr) => attr.attr.as_str() == "when" && is_polars_module(&attr.value),
+        Expr::Name(n) => n.id.as_str() == "when",
+        _ => false,
     }
-    let mut receiver = &*attr.value;
-    loop {
-        if let Some(name) = extract_pl_col_name(receiver) {
-            return Some(name);
+}
+
+/// A Python scalar literal: a number, string, bytes, bool or `None`, or a signed number.
+pub(crate) fn is_scalar_literal(expr: &Expr) -> bool {
+    match expr {
+        Expr::NumberLiteral(_)
+        | Expr::StringLiteral(_)
+        | Expr::BytesLiteral(_)
+        | Expr::BooleanLiteral(_)
+        | Expr::NoneLiteral(_) => true,
+        Expr::UnaryOp(unary) => {
+            matches!(unary.op, ast::UnaryOp::USub | ast::UnaryOp::UAdd)
+                && matches!(&*unary.operand, Expr::NumberLiteral(_))
         }
-        match receiver {
-            Expr::Call(inner) => match &*inner.func {
-                Expr::Attribute(a) => {
-                    if a.attr.as_str() == "alias" {
-                        return None;
-                    }
-                    receiver = &*a.value;
-                }
-                _ => return None,
-            },
-            // A namespace (`.str`, `.dt`) keeps the name; these rename.
-            Expr::Attribute(a) if matches!(a.attr.as_str(), "name" | "struct") => return None,
-            Expr::Attribute(a) => receiver = &*a.value,
-            _ => return None,
-        }
+        _ => false,
     }
 }
 
@@ -115,6 +196,11 @@ pub(crate) fn group_by_keys(call: &ast::ExprCall) -> Option<Vec<String>> {
     (!keys.is_empty()).then_some(keys)
 }
 
+// `pl.col("*")` is every column and `pl.col("^x_.*$")` a regex over them, not a name.
+fn is_col_pattern(name: &str) -> bool {
+    name == "*" || (name.starts_with('^') && name.ends_with('$'))
+}
+
 pub(crate) fn extract_pl_col_name(expr: &Expr) -> Option<String> {
     if let Expr::Call(call) = expr {
         let is_col_call = match &*call.func {
@@ -131,6 +217,7 @@ pub(crate) fn extract_pl_col_name(expr: &Expr) -> Option<String> {
                 .args
                 .first()
                 .and_then(|a| extract_string_literal(a))
+                .filter(|name| !is_col_pattern(name))
                 .map(|s| s.to_string());
         }
     }
@@ -196,7 +283,15 @@ pub(crate) fn extract_filter_items_columns(call: &ast::ExprCall) -> Option<Vec<S
     extract_string_list(&items.value)
 }
 
+/// The columns a `select(..)` outputs: its positional names, then its keyword ones
+/// (`select(pl.col("a"), b=pl.col("b"))` is `a, b`).
 pub(crate) fn extract_select_args_columns(call: &ast::ExprCall) -> Option<Vec<String>> {
+    let mut columns = select_positional_columns(call)?;
+    columns.extend(assign_output_names(call)?);
+    (!columns.is_empty()).then_some(columns)
+}
+
+fn select_positional_columns(call: &ast::ExprCall) -> Option<Vec<String>> {
     if call.arguments.args.len() == 1 {
         if let Expr::List(list) = &call.arguments.args[0] {
             let mut cols = Vec::new();
@@ -206,36 +301,82 @@ pub(crate) fn extract_select_args_columns(call: &ast::ExprCall) -> Option<Vec<St
             return Some(cols);
         }
     }
-    if call.arguments.args.is_empty() {
-        return None;
-    }
     call.arguments
         .args
         .iter()
         .map(|arg| {
             extract_string_literal(arg)
                 .map(str::to_string)
-                .or_else(|| extract_pl_col_name(arg))
+                .or_else(|| pl_expr_output_name(arg))
         })
         .collect()
 }
 
+// polars functions that read a bare string argument as a column name, as `pl.col` does.
+const STRING_COLUMN_FUNCTIONS: &[&str] = &[
+    "col",
+    "struct",
+    "concat_str",
+    "concat_list",
+    "concat_arr",
+    "coalesce",
+    "sum_horizontal",
+    "max_horizontal",
+    "min_horizontal",
+    "mean_horizontal",
+    "any_horizontal",
+    "all_horizontal",
+    "cum_sum_horizontal",
+];
+
+// `pl.col("a", "b")`, `pl.struct(["a", "b"])`, `pl.sum_horizontal("a", pl.col("b"))`: the names
+// given as strings, and the columns of the expressions given.
+fn string_column_arguments(expr: &Expr) -> Option<Vec<String>> {
+    let Expr::Call(call) = expr else {
+        return None;
+    };
+    let function = match &*call.func {
+        Expr::Attribute(attr) if matches!(&*attr.value, Expr::Name(n) if matches!(n.id.as_str(), "pl" | "polars")) => {
+            attr.attr.as_str()
+        }
+        Expr::Name(n) if n.id.as_str() == "col" => "col",
+        _ => return None,
+    };
+    if !STRING_COLUMN_FUNCTIONS.contains(&function) {
+        return None;
+    }
+    let mut names = Vec::new();
+    for arg in &call.arguments.args {
+        match extract_string_list_or_single(arg) {
+            Some(given) => names.extend(given.into_iter().filter(|n| !is_col_pattern(n))),
+            None => names.extend(collect_pl_col_names(arg)),
+        }
+    }
+    Some(names)
+}
+
 pub(crate) fn collect_pl_col_names(expr: &Expr) -> Vec<String> {
-    if let Some(name) = extract_pl_col_name(expr) {
-        return vec![name];
+    if let Some(names) = string_column_arguments(expr) {
+        return names;
     }
     match expr {
         Expr::Call(call) => {
             let mut names = Vec::new();
             if let Expr::Attribute(attr) = &*call.func {
                 names.extend(collect_pl_col_names(&attr.value));
-                // `.over("a", ["b"])`, `.over(partition_by=..)`: bare strings are column names.
-                if attr.attr.as_str() == "over" {
+                // `.over("a", ["b"])`, `.over(partition_by=..)`, `.sort_by("a")`: bare strings are
+                // column names.
+                if matches!(attr.attr.as_str(), "over" | "sort_by") {
                     for arg in call.arguments.args.iter().chain(
                         call.arguments
                             .keywords
                             .iter()
-                            .filter(|k| k.arg.as_ref().map(|a| a.as_str()) == Some("partition_by"))
+                            .filter(|k| {
+                                matches!(
+                                    k.arg.as_ref().map(|a| a.as_str()),
+                                    Some("partition_by" | "order_by")
+                                )
+                            })
                             .map(|k| &k.value),
                     ) {
                         names.extend(extract_string_list_or_single(arg).unwrap_or_default());

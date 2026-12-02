@@ -60,10 +60,18 @@ pub(crate) fn index_source(
     let class_method_names = sorted_class_method_names(linter.class_method_names);
     let schemas = linter.schemas;
     let schema_locations = linter.schema_locations;
+    let exact_schemas = linter.exact_schemas;
+    let schema_dtypes = linter.declared_dtypes;
+    let annotation_aliases = linter.annotation_aliases;
+    let unrequired_columns = linter.unrequired_columns;
     Some((
         IndexEntry {
             schemas,
             schema_locations,
+            exact_schemas,
+            schema_dtypes,
+            annotation_aliases,
+            unrequired_columns,
             functions,
             exports,
             imports,

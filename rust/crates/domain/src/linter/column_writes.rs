@@ -110,6 +110,9 @@ impl Linter {
         // may share.
         let new_schema =
             self.count_mutation_leg(Some(&schema_name), Some(new_cols), recv, line, col);
+        if self.schema_set_exact(&schema_name) {
+            self.exact_sets.insert(new_schema.clone());
+        }
         self.variables.insert(recv.to_string(), (new_schema, line));
     }
 
@@ -156,7 +159,7 @@ impl Linter {
 
     // Every combination of values the enclosing literal loops bind (one empty one outside a
     // loop), or `None` when there are too many to enumerate.
-    fn loop_environments(&self) -> Option<Vec<HashMap<String, static_eval::Value>>> {
+    pub(super) fn loop_environments(&self) -> Option<Vec<HashMap<String, static_eval::Value>>> {
         let mut environments: Vec<HashMap<String, static_eval::Value>> = vec![HashMap::new()];
         for binding in &self.loop_bindings {
             let mut next = Vec::new();
@@ -283,6 +286,7 @@ impl Linter {
             ("col", Expr::Name(m), [arg]) if matches!(m.id.as_str(), "pl" | "polars") => {
                 eval_str(arg)
             }
+            (method, _, _) if ast_extract::method_hides_name(method) => None,
             (_, Expr::Call(inner), _) => {
                 if matches!(&*inner.func, Expr::Attribute(a) if a.attr.as_str() == "alias") {
                     return None;
@@ -290,7 +294,7 @@ impl Linter {
                 Self::pl_output_in_env(&attr.value, env)
             }
             // A namespace (`.str`, `.dt`) keeps the name; these rename.
-            (_, Expr::Attribute(ns), _) if !matches!(ns.attr.as_str(), "name" | "struct") => {
+            (_, Expr::Attribute(ns), _) if !ast_extract::namespace_renames(ns.attr.as_str()) => {
                 Self::pl_output_in_env(&ns.value, env)
             }
             _ => None,

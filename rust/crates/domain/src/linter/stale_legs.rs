@@ -6,7 +6,11 @@ impl Linter {
     // needs exactly this loop over one or more of its own `Vec<Stmt>` fields.
     pub(super) fn visit_body(&mut self, body: &[Stmt], errors: &mut Vec<LintError>) {
         self.block_depth += 1;
+        // Nothing after a `return`, `raise` or `continue` in the block runs.
         for stmt in body {
+            if self.unreachable {
+                break;
+            }
             self.visit_stmt(stmt, errors);
         }
         self.merge_shadowed_frames();
@@ -38,11 +42,14 @@ impl Linter {
         outcome: &str,
         reason: String,
     ) {
-        // One row per name and statement: the first reason recorded is the specific one.
+        // One row per name and statement: the first reason recorded is the specific one. A
+        // statement's events are the last ones recorded, so only those are looked through.
         if self
             .leg_events
             .iter()
-            .any(|e| e.line == line && e.col == col && e.var == var && e.outcome == outcome)
+            .rev()
+            .take_while(|e| e.line == line)
+            .any(|e| e.col == col && e.var == var && e.outcome == outcome)
         {
             return;
         }
@@ -172,7 +179,7 @@ impl Linter {
         current_line: usize,
         current_col: usize,
         what: &String,
-        name: &String,
+        name: &str,
         old: (String, usize),
     ) -> ControlFlow<()> {
         if value.is_some_and(|v| self.calls_later_defined_function(v)) {
@@ -199,12 +206,14 @@ impl Linter {
                 if let Some(v) = value {
                     self.carry_index(v, &schema);
                 }
-                self.variables.insert(name.clone(), (schema, current_line));
+                self.variables
+                    .insert(name.to_owned(), (schema, current_line));
                 return ControlFlow::Break(());
             }
             let schema =
                 self.count_mutation_leg(Some(&old.0), None, name, current_line, current_col);
-            self.variables.insert(name.clone(), (schema, current_line));
+            self.variables
+                .insert(name.to_owned(), (schema, current_line));
             self.record_leg_event(
                 name,
                 current_line,
@@ -227,7 +236,11 @@ impl Linter {
             self.note_unfollowed_forwarder(assign);
         }
         let stmt = unwrapped.as_ref().unwrap_or(stmt);
+        let substituted = self.loop_substituted(stmt);
+        let stmt = substituted.as_ref().unwrap_or(stmt);
+        self.note_stmt_bindings(stmt);
         self.untrack_rebound_names(stmt);
+        self.bind_walrus_targets(stmt);
         self.stmt_counter += 1;
         let sites_before = self.untyped_sites.len();
         let rebinding = self.snapshot_rebinding_targets(stmt);
@@ -240,6 +253,12 @@ impl Linter {
             self.apply_columns_assignment(assign, line, col);
         }
         let new_name = self.new_name_binding(stmt);
+        let frame_facts = self.frame_facts_before(stmt);
+        let dtype_writes = self.dtype_writes_before(stmt);
+        if let Stmt::AnnAssign(ann) = stmt {
+            self.check_annotated_assignment(ann, errors);
+        }
+        self.forget_rebound_dtypes(stmt);
         self.visit_stmt_inner(stmt, errors);
         self.value_checked_early = false;
         self.track_instance_binding(stmt);
@@ -253,6 +272,13 @@ impl Linter {
         self.update_open_frames(stmt, sites_before, errors);
         self.note_index_names(stmt);
         self.forget_self_frames(stmt);
+        self.apply_frame_facts(stmt, frame_facts);
+        self.bind_frame_alias(stmt);
+        self.note_dtype_writes(dtype_writes);
+        self.forget_polars_in_place_edits(stmt);
+        let (frame_line, _) = self.source_location(stmt.range().start());
+        self.note_frame_list(stmt, frame_line);
+        self.end_path(stmt);
     }
 
     // A frame given a named index (constructor `index=`, `df.index.name = ..`, an in-place
@@ -346,8 +372,8 @@ impl Linter {
     }
 
     fn forget_open_self_frames(&mut self, stmt: &Stmt, prefix: &str) -> Option<bool> {
-        if !self.open_frames.keys().any(|n| n.starts_with(prefix))
-            && !self.variables.keys().any(|n| n.starts_with(prefix))
+        if !self.variables.has_self_names()
+            && !self.open_frames.keys().any(|n| n.starts_with(prefix))
         {
             return None;
         }

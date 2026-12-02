@@ -99,7 +99,7 @@ impl Linter {
     fn note_class_member(
         &mut self,
         errors: &mut Vec<LintError>,
-        module_variables: &mut HashMap<String, (String, usize)>,
+        module_variables: &mut super::bindings::Bindings,
         body_stmt: &Stmt,
     ) {
         let method_name = match body_stmt {

@@ -8,7 +8,7 @@
 
 > ⚠️ **Project Status: Proof of Concept**
 >
-> `typedframes` (v0.15.3) is currently an experimental proof-of-concept. The core static analysis and mypy/Rust
+> `typedframes` (v0.16.0) is currently an experimental proof-of-concept. The core static analysis and mypy/Rust
 > integrations work, but expect rough edges. The codebase prioritizes demonstrating the viability of static DataFrame
 > column checking over production-grade stability.
 >
@@ -334,6 +334,84 @@ else in the file, and one slip from exactly one name the code does mention raise
 [the usage guide](docs/usage.md#frames-known-only-by-name) and the
 [method matrix](docs/method-matrix.md).
 
+**Branches.** Each branch of an `if`/`elif`/`else` and each `case` of a `match` is checked from the frame
+as it was before it. After it, the frame has the columns any path that gets there left it with: a column is
+missing only if every such path lacks it (an `if` with no `else`, or a `match` with no catch-all case, counts
+the path that skips it). A path that ends in `return`, `raise` or `sys.exit()` does not count, nor does one
+that never bound the name; `break` and `continue` take theirs to the end of the loop, through any `finally`
+on the way, and a `finally` is checked from every way out of its `try`. A `for` or `while` body may run no
+times, unless it loops over a literal that is not empty or is `while True`, and when it changes a frame it is
+checked again as a later iteration starts, so a column it adds further down is not reported missing. A
+`while "a" in df.columns:` loop with no `break` leaves `df` without `a`. An `except` starts from what any
+statement of its `try` could have left. A name some path leaves without a tracked frame is not followed past
+the branch. A name bound by `(d := df.drop("b"))` is followed like an assignment.
+
+**Loops.** A loop over a literal of at most eight values is followed one value at a time, each iteration
+from where the last left the frame, so `for c in ["b", "c"]: if c == "b": continue` drops only on the
+second, and `for c in ["a", "zz"]: df[c]` reads each value as a column; so is a comprehension over a
+literal. A loop over a few frames is followed once per frame, so `d["FamilySize"] = ...` adds the column to
+each: `for d in [train, test]:`, a name bound to such a list (and grown by `append`/`extend`/`+=`), a dict's
+`.items()`/`.values()` (literal or bound to a name), `enumerate(..)`, and `zip(..)` with a literal list. A list
+changed any other way is no longer followed, and a loop over frames that can't be followed once per frame,
+or a write through `data[i][..]`, leaves each frame's columns open. The row of `for _, row in df.iterrows()`
+is checked like the frame (`row["zz"]`), and so is the named tuple of `for row in df.itertuples()`
+(`row.zz`). A test the checker can decide takes its branch alone: a comparison of the loop's value,
+`d is train` in a loop over frames, or `"a" in df.columns` that is certainly false, of a frame whose column
+list is exact (a literal, or one only written to in ways the checker follows).
+
+**Reads.** `df.style`, `df.plot`, a private `df._name` and every other attribute or method of a pandas or
+polars frame is never read as a column, and a column of a frame no name holds is checked like one of a named
+frame: `df.sort("a")["zz"]`, `df[df["a"] > 1]["zz"]`, `pd.concat([a, b])["zz"]`, `df.groupby("k").first()["zz"]`,
+`a.join(b.set_index("k"), on="k")["zz"]`, `df.select(pl.exclude("a"))["a"]`, `df.group_by("k").len()["zz"]`,
+`pl.concat([..], how="diagonal")["zz"]`. `df.at[row, "new"] = v` and `df.insert(0, column="new", ..)` add
+`new`. The columns of `reset_index()` (`index` first for a default index), `set_index(k).reset_index()`,
+`df["k"].value_counts().reset_index()` (`k`, `count`), `groupby(k).v.sum().reset_index()`,
+`groupby(k).sum().reset_index()`, `groupby(k, as_index=False)` reductions and `set_axis([..], axis=1)` are
+followed, and `fillna(value)` keeps the dtypes it can't change. `df["v"].str` on a number, boolean or
+temporal column, and `.dt` on a number, boolean or string column, is `column-type-mismatch`: pandas and polars
+both raise.
+
+**Polars calls that polars itself rejects.** Each of these is an error where both sides are known:
+- `duplicate-column`: a `select`, `with_columns` or `group_by(..).agg` that outputs one name twice
+  (`df.select(pl.col("a"), pl.col("b").alias("a"))`, counting the group keys), a `rename` onto a name the
+  frame keeps, `hstack` or `pl.concat(how="horizontal")` of frames sharing a name, a constructor's
+  `schema=["a", "a"]`, or a `join` (inner, left, full or cross) whose suffixed right-hand name the left
+  already has.
+- `column-type-mismatch`: a `pl.DataFrame`, `pl.LazyFrame`, `pl.from_dict` or `pl.Series` built from
+  literals that polars' strict inference rejects (`[1, "x"]`, or `[1, 2.5]`: the first non-null element sets
+  the dtype), a literal its `schema=`/`schema_overrides=` dtype can never hold (`"x"` as `pl.Int64`), an
+  integer outside its dtype's range (`-1` as `pl.UInt8`, `300` as `pl.Int8`), join keys of different kinds
+  (an int and a str, a `Date` and a `Datetime`; integer widths join, and datetime units and time zones are
+  not compared), or a frame stacked by `pl.concat`/`vstack` whose column dtype differs from the first frame's.
+- `missing-column`, `extra-column` or `column-order-mismatch`: a frame stacked vertically whose columns are
+  not the first frame's, in its order.
+- `column-length-mismatch`: list columns of different lengths in one constructor, or a `schema=` list naming
+  a different number of columns than the data has.
+- `unknown-column` for a column name a method looks up: polars `cast({..})`, `drop(..)` (unless
+  `strict=False`), `drop_nulls`/`unique(subset=)`, `top_k(by=)`, `unpivot`, `pivot`, `partition_by`,
+  `get_column`, `get_column_index`, `item`, `rows_by_key`, `group_by_dynamic`, `upsample`, `rolling`,
+  `join_asof(on=)`, `unnest`, `filter(name=..)`, `.over(.., order_by=..)`,
+  `pl.col(..).sort_by(..)`, and the names given to `pl.col("a", "b")`, `pl.struct`, `pl.concat_str`,
+  `pl.concat_list`, `pl.coalesce` and the `*_horizontal` functions; pandas `astype({..})`, `dropna(subset=)`,
+  `duplicated(subset=)`, `set_index`, `nlargest`/`nsmallest`, `rename(.., errors="raise")`,
+  `groupby(..).agg({..})`, `df.at[row, "col"]` and `pd.get_dummies(df, columns=[..])`.
+- `column-type-mismatch` for `group_by(k).sum()`/`.mean()`/`.median()` of a frame with a string column
+  besides the keys.
+- `missing-attribute`: an attribute a polars frame does not have, read as `df.name`: a column (polars has
+  no attribute access to columns; read it as `df["name"]`) or a pandas attribute such as `df.at`. A file
+  that registers a polars namespace is not checked for it.
+
+**pandas calls that pandas itself rejects.** A `merge` (or `pd.merge`) whose keys pandas will not compare
+(a number and a string, or a datetime or timedelta and anything else) is `column-type-mismatch`, as is a key
+matched against the right's index from `set_index` (`join(b.set_index("k"), on="k")`,
+`right_index=True`), and one whose `suffixes=` renames neither side of a shared column is
+`duplicate-column`. In a file that imports
+pandas and not polars, a `join` of frames that share a column name with no `lsuffix=`, `rsuffix=` or
+`suffixes=` is `duplicate-column` too. The key rules are measured against the installed pandas.
+
+Unaliased expressions are named the way polars names them: `pl.col("a") * 2` is `a`, `2 * pl.col("a")` is
+`literal`; one passed through `.pipe(..)` or a renaming namespace is left unnamed.
+
 ### Function Parameter Contracts
 
 Beyond validating access at the point it happens, the checker infers a *contract* for any function's
@@ -373,6 +451,47 @@ attribute of that name shadows it, a subclass in another file overrides it, or o
 overrides it with a different requirement), or a method on a `Protocol`-typed receiver whose every
 implementation in the project requires the same columns. Calls with `*args`/`**kwargs`, names bound to
 two functions, and frames whose columns are unknown are left alone.
+
+**Annotations as contracts.** Every parameter annotated with a schema is checked where it is passed:
+keyword-only, optional (`Optional[...]`, `X | None`) and quoted ones, and each argument an annotated
+`*args`/`**kwargs` collects. So are `Class.static_method(..)` and `Class.class_method(..)` calls, through a
+subclass too, and `Class.method(instance, frame)`. A function annotated `-> Annotated[pl.DataFrame, Schema]` must return a
+frame with every column `Schema` declares, and `x: Annotated[pl.DataFrame, Schema] = frame` must assign
+one: a known frame without one is `missing-column` (an unknown one is left alone), as is a frame known only
+by name that dropped a declared column. `Annotated[<frame>, Schema, ...]`, with a trailing `...`, leaves the
+frame open: the schema's columns are still required where it is passed, but reading another column off it
+is not an error. A `ColumnSet`'s own name and a `regex=True` set's patterns are never required. A
+module-level alias (`Readings = Annotated[...]`, `X: TypeAlias = ...`, `type X = ...`), in the same file or
+imported from another, reads as what it stands for: it is read through the module it comes from
+(`from m2 import Frame`, `m2.Frame` after `import m2`, or a package that re-exports it), so two modules may
+each define their own `Frame`.
+
+**pyrefly's schema classes.** A class with no base, decorator or method whose body is only polars dtype
+annotations (`station: pl.String`, `temp: pl.Float64`) is read as a schema, the form pyrefly checks, so the
+same class serves both tools. Like pyrefly, typedframes matches it exactly unless the annotation ends in
+`...`: an argument, `return` or annotated assignment with a column the class does not declare is
+`extra-column`, and one whose columns are in another order is `column-order-mismatch`. The order counts only
+where it is certain: a frame built from a literal (`DataFrame`, `LazyFrame`, `from_dict`), a `schema=` mapping
+or a polars `read_*(columns=[..])`, a `select` of named columns, a `group_by(..).agg(..)` (keys first), a
+side-by-side `concat`/`hstack` of such frames, and `drop`, `rename`, `with_columns` (new columns last), row
+filters and `lazy`/`collect` of one of those. A `BaseSchema` stays a subset match.
+pyrefly does not read `BaseSchema` classes.
+
+**Dtypes.** A schema's `Column(type=int)` or `x: pl.Int64` declares a dtype, and a frame passed to, returned
+from or assigned to an annotated name whose column has a different one is `column-type-mismatch`.
+`Column(type=int)` takes any integer width and `type=float` either float width (other types map as pyrefly
+maps them: `str` is `String`, `bool` `Boolean`, and so on); a polars dtype takes only itself. A frame's dtypes
+come from a literal constructor (`pl.DataFrame({"temp": [1]})` is `Int64`), a polars
+`schema=`/`schema_overrides=`, a pandas `read_csv(dtype=)`, or `cast`/`astype`. They are followed through
+chains written in place or assigned: row filters and slices, `select`, `rename`, `drop`, `with_columns`, a
+polars `join`, a pandas inner `merge`, a vertical `concat` of frames that agree, `group_by(..).agg` keys and
+their `min`/`max`/`first`/`last`, `lazy`/`collect`, and pandas `df[[..]]`/`df.loc[..]`. A column computed any
+other way has no known dtype. Once a frame may have been written to (a column assignment or in-place method, through
+any name bound to it; a pandas frame handed to a function that may change it, or a polars one handed to a
+function of the file that edits it in place; or a frame put in a list, tuple, set or dict, which may be
+written through later) its dtypes are no longer known, and a function reading a frame it closes over does not
+use them either. `w = src` follows the same frame under both names until either is written to, then only the
+name written through.
 
 **Known limitations:**
 - Cross-file delegate/schema resolution follows `from module import name`, plain `import module` +
@@ -530,7 +649,7 @@ repos:
         name: typedframes check
         entry: typedframes check . --strict
         language: python
-        additional_dependencies: ["typedframes==0.15.3"]
+        additional_dependencies: ["typedframes==0.16.0"]
         types_or: [python, jupyter]
         pass_filenames: false
 ```
@@ -579,7 +698,7 @@ The action installs the PyPI wheel into a throwaway virtualenv and runs the chec
 | Input | Default | |
 |-------|---------|-|
 | `path` | `.` | File or directory to check |
-| `version` | `latest` | PyPI version to install, e.g. `"0.15.3"` |
+| `version` | `latest` | PyPI version to install, e.g. `"0.16.0"` |
 | `strict` | `true` | Fail the step on errors — `typedframes check` exits 0 without it |
 | `coverage-fail-under` | *(unset)* | Minimum DataFrame schema coverage, e.g. `"90"` |
 | `coverage-detail` | `summary` | Or `term-missing` for the per-file breakdown, `explain` to diagnose a lower-than-expected total |
@@ -725,13 +844,13 @@ Fast feedback reduces development time. The typedframes Rust binary provides nea
 
 | Tool | Version | What it does | typedframes (12 files) | great_expectations (494 files) |
 |------|---------|--------------|------------------------|--------------------------------|
-| typedframes | 0.15.3 | DataFrame column checker | 19.3 ± 0.3 ms | 112.5 ± 1.1 ms |
-| ruff | 0.17.6 | Linter (no type checking) | 24.0 ± 0.4 ms | 216.7 ± 2.8 ms |
-| ty | 0.0.112 | Type checker | 47.5 ± 1.7 ms | 118.2 ± 4.8 ms |
-| pyrefly | 1.5.0 | Type checker | 94.2 ± 0.9 ms | 249.5 ± 26.1 ms |
-| mypy | 2.4.1 | Type checker (no plugin) | 1.88 ± 0.12 s | 3.18 ± 0.03 s |
-| mypy + typedframes | 2.4.1 | Type checker + column checker | 1.90 ± 0.01 s | 3.39 ± 0.09 s |
-| pyright | 1.1.414 | Type checker | 687.1 ± 5.6 ms | 3.95 ± 0.04 s |
+| typedframes | 0.15.3 | DataFrame column checker | 12.4 ± 0.1 ms | 107.9 ± 0.6 ms |
+| ruff | 0.17.6 | Linter (no type checking) | 17.6 ± 0.9 ms | 207.2 ± 2.7 ms |
+| ty | 0.0.112 | Type checker | 40.6 ± 1.5 ms | 112.8 ± 5.3 ms |
+| pyrefly | 1.5.0 | Type checker | 89.5 ± 0.3 ms | 252.2 ± 6.6 ms |
+| mypy | 2.4.1 | Type checker (no plugin) | 1.88 ± 0.01 s | 3.18 ± 0.03 s |
+| mypy + typedframes | 2.4.1 | Type checker + column checker | 1.92 ± 0.01 s | 3.42 ± 0.02 s |
+| pyright | 1.1.414 | Type checker | 670.9 ± 7.6 ms | 4.04 ± 0.08 s |
 
 *Run `uv run python benchmarks/benchmark_checkers.py` to reproduce.*
 
@@ -986,7 +1105,7 @@ Comprehensive comparison of pandas/DataFrame typing and validation tools. **type
 | Mypy plugin                     | ✅ Yes                  | ⚠️ Limited  | ❌ No               | ❌ No                  | ✅ Yes        | ❌ No        | ❌ No               | ⚠️ Basic         | ❌ No     | ❌ No             | ❌ No             | ❌ No               |
 | Standalone checker              | ✅ Rust (ms-scale)      | ❌ No        | ❌ No               | ❌ No                  | ❌ No         | ❌ No        | ❌ No               | ❌ No             | ❌ No     | ❌ No             | ❌ No             | ✅ Type checker     |
 | Column name checking            | ✅ Yes                  | ⚠️ Limited  | ❌ No               | ❌ No                  | ❌ No         | ❌ No        | ❌ No               | ❌ No             | ❌ No     | ❌ No             | ❌ No             | ⚠️ Polars/Narwhals |
-| Column type checking            | ❌ No¹                  | ⚠️ Limited  | ❌ No               | ❌ No                  | ❌ No         | ❌ No        | ❌ No               | ❌ No             | ❌ No     | ❌ No             | ❌ No             | ⚠️ Polars/Narwhals |
+| Column type checking            | ✅ Yes¹                 | ⚠️ Limited  | ❌ No               | ❌ No                  | ❌ No         | ❌ No        | ❌ No               | ❌ No             | ❌ No     | ❌ No             | ❌ No             | ⚠️ Polars/Narwhals |
 | Typo suggestions                | ✅ Yes                  | ❌ No        | ❌ No               | ❌ No                  | ❌ No         | ❌ No        | ❌ No               | ❌ No             | ❌ No     | ❌ No             | ❌ No             | ❌ No               |
 | Coverage gate (`--coverage-fail-under`)  | ✅ Yes                  | ❌ No        | ❌ No               | ❌ No                  | ❌ No         | ❌ No        | ❌ No               | ❌ No             | ❌ No     | ❌ No             | ❌ No             | ❌ No               |
 | **Runtime Validation**          |
@@ -1004,7 +1123,9 @@ Comprehensive comparison of pandas/DataFrame typing and validation tools. **type
 
 **Legend:** ✅ Full support | ⚠️ Limited/Partial | ❌ Not supported
 
-¹ typedframes checks column names only; dtypes are not checked.
+¹ Where both sides are known: a schema's declared dtypes against a frame built from literals, a
+`schema=`/`schema_overrides=`/`dtype=` load or a `cast`/`astype`. A column computed any other way, or a frame
+anything may have written to, has no known dtype and is never flagged.
 
 ### Tool Descriptions
 

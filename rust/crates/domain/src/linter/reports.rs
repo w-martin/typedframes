@@ -103,6 +103,9 @@ impl Linter {
             }
         }
         self.register_dataframe_schemas(&module.body);
+        self.collect_annotation_aliases(&module.body);
+        (self.non_writing_functions, self.writing_functions) =
+            dtype_checks::functions_by_writes(&module.body);
         let mut df_usage_collector = DataFrameShapedUsageCollector {
             names: std::collections::HashSet::new(),
         };
@@ -111,6 +114,7 @@ impl Linter {
         }
         self.dataframe_shaped_usage = df_usage_collector.names;
         self.polars_only_file = imports_only_polars(&module.body);
+        self.pandas_only_file = imports_only_pandas(&module.body);
         self.polars_names = crate::polars_names::polars_names(&module.body);
         let mut function_names = FunctionNameCollector {
             names: std::collections::HashSet::new(),

@@ -42,10 +42,10 @@ impl Linter {
     ) {
         self.all_function_names.insert(func_def.name.to_string());
 
-        // The body gets its own copy of the variable map: enclosing frames stay
-        // readable, parameters shadow them, and nothing bound inside leaks back
-        // out (bar names declared `global`) -- see the restore below.
-        let outer_variables = self.variables.clone();
+        // Enclosing frames stay readable in the body and parameters shadow them; what the body
+        // binds is undone after it (bar names declared `global`) -- see the restore below.
+        let scope = self.variables.mark();
+        let outer_closure = self.closure_mark.replace(scope);
         let parameters = &func_def.parameters;
         // A nested function sees its enclosing function's instances, except where a
         // parameter shadows one.
@@ -97,6 +97,7 @@ impl Linter {
                 }
             }
         }
+        let outer_paths = self.enter_function_paths(parameters);
         let outer_record_params = self.visit_function_scope(
             errors,
             func_def,
@@ -104,11 +105,21 @@ impl Linter {
             parameters,
             record_params_init,
         );
+        self.leave_function_paths(outer_paths);
+        self.closure_mark = outer_closure;
         self.receiver_classes = outer_receiver_classes;
         self.record_params = outer_record_params;
-        let mut function_variables = std::mem::replace(&mut self.variables, outer_variables);
-        for name in global_names(&func_def.body) {
-            match function_variables.remove(&name) {
+        let globals: Vec<(String, Option<(String, usize)>)> = global_names(&func_def.body)
+            .into_iter()
+            .map(|name| {
+                let binding = self.variables.get(&name).cloned();
+                (name, binding)
+            })
+            .collect();
+        self.variables.undo_to(scope);
+        self.variables.release();
+        for (name, binding) in globals {
+            match binding {
                 Some(binding) => self.variables.insert(name, binding),
                 None => self.variables.remove(&name),
             };
@@ -145,11 +156,21 @@ impl Linter {
                 .annotation
                 .as_deref()
                 .is_some_and(ast_extract::extract_frame_parameter_type);
-            if is_frame && !self.variables.contains_key(p.parameter.name.id.as_str()) {
+            let declared = p
+                .parameter
+                .annotation
+                .as_deref()
+                .and_then(|a| self.annotated_frame(a))
+                .filter(|frame| frame.open)
+                .map(|frame| self.schemas.get(&frame.schema).cloned().unwrap_or_default());
+            if (is_frame || declared.is_some())
+                && !self.variables.contains_key(p.parameter.name.id.as_str())
+            {
                 self.open_frames.insert(
                     p.parameter.name.id.to_string(),
                     OpenFrame {
                         depth: self.block_depth + 1,
+                        written: declared.unwrap_or_default().into_iter().collect(),
                         ..OpenFrame::default()
                     },
                 );
@@ -170,7 +191,22 @@ impl Linter {
                 },
             );
         }
+        let returns = func_def
+            .returns
+            .as_deref()
+            .and_then(|r| self.annotated_frame(r))
+            .map(|frame| (frame, func_def.name.to_string()));
+        let outer_return = std::mem::replace(&mut self.current_return, returns);
+        let outer_untracked = std::mem::take(&mut self.untracked_dtypes);
+        let outer_aliases = std::mem::take(&mut self.alias_groups);
+        let outer_annotation_aliases = self.enter_alias_scope(&func_def.body, &func_def.parameters);
         self.visit_body(&func_def.body, errors);
+        if let Some(outer) = outer_annotation_aliases {
+            self.annotation_aliases = outer;
+        }
+        self.untracked_dtypes = outer_untracked;
+        self.alias_groups = outer_aliases;
+        self.current_return = outer_return;
         self.open_frames = outer_open_frames;
         self.open_reads.replace(outer_open_reads);
         // Detect a parameter feeding a Feast features= call whose result is
@@ -232,9 +268,11 @@ impl Linter {
         // annotation that merely says "some DataFrame, columns unknown".
         let mut is_bare_frame_return = false;
         if let Some(returns) = &func_def.returns {
-            if let Some(schema_name) = ast_extract::extract_schema_from_annotation(returns) {
-                self.functions
-                    .insert(func_def.name.to_string(), schema_name.to_string());
+            if let Some(frame) = self.annotated_frame(returns) {
+                if !frame.open {
+                    self.functions
+                        .insert(func_def.name.to_string(), frame.schema);
+                }
             } else if ast_extract::extract_bare_dataframe_type(returns) {
                 is_bare_frame_return = true;
             }
@@ -265,7 +303,8 @@ impl Linter {
         p: &ruff_python_ast::ParameterWithDefault,
     ) {
         if let Some(annotation) = &p.parameter.annotation {
-            if let Some(schema_name) = ast_extract::extract_schema_from_annotation(annotation) {
+            if let Some(frame) = self.annotated_frame(annotation) {
+                let schema_name = frame.schema.as_str();
                 if !self.schemas.contains_key(schema_name) {
                     let (line, col) = self.source_location(p.range().start());
                     errors.push(LintError {
@@ -279,10 +318,13 @@ impl Linter {
                         severity: "warning".to_string(),
                     });
                 }
-                self.variables.insert(
-                    p.parameter.name.id.to_string(),
-                    (schema_name.to_string(), fn_def_line),
-                );
+                // An open frame is seeded with the schema's columns below, not bound closed.
+                if !frame.open {
+                    self.variables.insert(
+                        p.parameter.name.id.to_string(),
+                        (schema_name.to_string(), fn_def_line),
+                    );
+                }
             }
         }
     }

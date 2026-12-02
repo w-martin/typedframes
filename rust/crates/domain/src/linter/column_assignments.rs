@@ -252,16 +252,7 @@ impl Linter {
                 }
             }
         } else if func_name == "insert" {
-            if let Expr::Name(recv) = &*attr.value {
-                if let Some(col_name) = call
-                    .arguments
-                    .args
-                    .get(1)
-                    .and_then(|a| ast_extract::extract_string_literal(a))
-                {
-                    self.add_column_inplace(recv.id.as_str(), col_name, line, col);
-                }
-            }
+            self.assign_insert(line, col, attr, call);
         } else if func_name == "execute" {
             // cursor.execute(sql) — the PEP 249 pattern used by
             // Snowflake, Redshift, and similar DB-API connectors. The

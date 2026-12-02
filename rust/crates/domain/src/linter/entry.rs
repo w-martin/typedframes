@@ -148,6 +148,7 @@ impl Linter {
         path: &Path,
     ) -> Vec<LintError> {
         self.source = source.to_string();
+        self.has_walrus = source.contains(":=");
         self.file_display = path.display().to_string();
         self.line_index = Some(LineIndex::from_source_text(source));
         self.collect_value_candidates(module, path);

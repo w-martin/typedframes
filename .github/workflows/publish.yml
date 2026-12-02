@@ -138,6 +138,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Cargo checks out the ruff git dependency with libgit2, which rejects paths over MAX_PATH
+      # (ruff has snapshot files over 200 characters) unless `core.longpaths` is set.
+      - name: Allow long paths in git checkouts
+        if: runner.os == 'Windows'
+        run: git config --global core.longpaths true
+
       # The wheel is built with `bindings = "bin"`, which cannot build the extension module that runs
       # the checker inside the Python interpreter. It is built on its own and staged into the package,
       # where the wheel's `include` picks it up.

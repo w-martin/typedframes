@@ -193,7 +193,7 @@ impl Linter {
                     "{what} is defined later in this file, so its result cannot be inferred yet"
                 ),
             );
-        } else if !self.schema_is_unresolved(&old.0) {
+        } else if !self.schema_is_unresolved(&old.0) || self.can_rule_out_columns(&old.0) {
             let columns = value.and_then(|v| self.returned_expr_columns(v));
             if let Some(columns) = columns {
                 let schema = self.count_mutation_leg(
@@ -391,7 +391,7 @@ impl Linter {
             .open_frames
             .keys()
             .chain(self.variables.keys())
-            .filter(|n| n.starts_with(prefix))
+            .filter(|n| n.starts_with(prefix) && !self.is_declared_frame(n))
             .cloned()
             .collect();
         for name in names {

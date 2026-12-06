@@ -21,6 +21,10 @@ impl Linter {
     }
 
     fn sql_accessor_text(&self, attr: &ast::ExprAttribute) -> Option<String> {
+        // `queries.members.sql`: the text of the query the accessor names `members`.
+        if let (Expr::Attribute(query), "sql") = (&*attr.value, attr.attr.as_str()) {
+            return self.sql_accessor_text(query);
+        }
         let Expr::Name(base) = &*attr.value else {
             return None;
         };
@@ -104,14 +108,94 @@ impl Linter {
         (line, col): (usize, usize),
         call: &ast::ExprCall,
     ) -> bool {
-        if !self.returns_open_frame(call) {
+        let certain = self.returns_open_frame(call);
+        if !certain && (!self.may_return_frame(assign, call) || self.names_several_queries(call)) {
             return false;
         }
         let Some(columns) = self.sql_argument_columns(call, 0) else {
             return false;
         };
+        if certain {
+            self.dataframes_total += 1;
+            self.register_load_columns(assign, line, col, columns);
+            return true;
+        }
+        let Some(Expr::Name(target)) = assign.targets.first() else {
+            return false;
+        };
+        let target = target.id.as_str();
+        let Some(uses) = self.uses_as_frame(target, &columns) else {
+            return false;
+        };
+        // A name bound twice may be used as a frame only once it holds something else.
+        let certain = uses.as_frame && uses.bindings == 1;
         self.dataframes_total += 1;
         self.register_load_columns(assign, line, col, columns);
+        if let Some((schema, _)) = self.variables.get(target).cloned() {
+            // The loader may change the case of the names the query gives. What is only read by
+            // key may be a row or a response, with keys of its own.
+            let open = ast_extract::OpenColumns {
+                any: !certain,
+                any_case: true,
+                ..ast_extract::OpenColumns::default()
+            };
+            self.set_open_columns(&schema, Some(open));
+        }
         true
+    }
+
+    // Whether `call` may give a frame though nothing the checker can read says so. A DB cursor's
+    // `execute` gives none, and a class the project defines says what its methods return.
+    fn may_return_frame(&self, assign: &ast::StmtAssign, call: &ast::ExprCall) -> bool {
+        let (Expr::Attribute(method), [Expr::Name(_)]) = (&*call.func, assign.targets.as_slice())
+        else {
+            return false;
+        };
+        !method.attr.starts_with("execute") && !self.is_project_instance(&method.value)
+    }
+
+    fn is_project_instance(&self, receiver: &Expr) -> bool {
+        let class = match receiver {
+            Expr::Name(name) => self.instance_classes.get(name.id.as_str()),
+            Expr::Attribute(attr) if matches!(&*attr.value, Expr::Name(n) if n.id.as_str() == "self") => {
+                self.current_self_attrs
+                    .get(attr.attr.as_str())
+                    .map(|origin| &origin.resolve_name)
+            }
+            Expr::Call(constructor) => {
+                return constructor
+                    .func
+                    .as_name_expr()
+                    .is_some_and(|name| self.is_project_class(name.id.as_str()))
+            }
+            _ => None,
+        };
+        class.is_some_and(|class| self.is_project_class(class))
+    }
+
+    fn is_project_class(&self, name: &str) -> bool {
+        self.class_bases.contains_key(name) || self.imported_module_files.contains_key(name)
+    }
+
+    // How the function uses `name`, when that fits a frame of `columns`.
+    fn uses_as_frame(&self, name: &str, columns: &[String]) -> Option<&call_sites::ResultUse> {
+        let is_column = |used: &String| columns.iter().any(|c| c.eq_ignore_ascii_case(used));
+        let uses = self.result_uses.get(&self.current_function)?.get(name)?;
+        let fits = (uses.as_frame || uses.keys.iter().any(is_column))
+            && uses.unframelike.iter().all(is_column);
+        fits.then_some(uses)
+    }
+
+    // Whether a call names SQL by file more than once, so no one query gives its columns.
+    fn names_several_queries(&self, call: &ast::ExprCall) -> bool {
+        let keywords = call.arguments.keywords.iter().map(|k| &k.value);
+        let arguments = call.arguments.args.iter().chain(keywords);
+        arguments
+            .filter(|argument| match argument {
+                Expr::Call(inner) => self.sql_argument_columns(inner, 1).is_some(),
+                _ => self.sql_file_reference_text(argument).is_some(),
+            })
+            .count()
+            > 1
     }
 }

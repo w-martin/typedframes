@@ -119,6 +119,7 @@ impl Linter {
     ) {
         if let Some(cols) = entry.schemas.get(name) {
             self.schemas.insert(name.to_string(), cols.clone());
+            self.set_open_columns(name, entry.open_columns.get(name).cloned());
         }
         if let Some(loc) = entry.schema_locations.get(name) {
             self.schema_locations.insert(name.to_string(), loc.clone());

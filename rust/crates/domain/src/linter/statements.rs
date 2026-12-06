@@ -267,7 +267,9 @@ impl Linter {
         call: &ruff_python_ast::ExprCall,
     ) {
         let func_name = attr.attr.as_str();
-        if ROW_PASSTHROUGH_METHODS.contains(&func_name) {
+        if ROW_PASSTHROUGH_METHODS.contains(&func_name)
+            || func_name == "copy" && self.is_open_frame(&attr.value)
+        {
             // Row-preserving ops: propagate base schema unchanged
             self.assign_row_preserving(assign, current_line, current_col, attr, func_name);
         } else if func_name == "select" {

@@ -106,13 +106,13 @@ impl Linter {
         self.collect_annotation_aliases(&module.body);
         (self.non_writing_functions, self.writing_functions) =
             dtype_checks::functions_by_writes(&module.body);
-        let mut df_usage_collector = DataFrameShapedUsageCollector {
-            names: std::collections::HashSet::new(),
-        };
+        let mut df_usage_collector = DataFrameShapedUsageCollector::default();
         for stmt in &module.body {
             df_usage_collector.visit_stmt(stmt);
         }
         self.dataframe_shaped_usage = df_usage_collector.names;
+        self.result_uses = df_usage_collector.uses;
+        self.written_columns = df_usage_collector.written;
         self.polars_only_file = imports_only_polars(&module.body);
         self.pandas_only_file = imports_only_pandas(&module.body);
         self.polars_names = crate::polars_names::polars_names(&module.body);
@@ -196,6 +196,12 @@ impl Linter {
         (line, col)
     }
 
+    fn is_written_elsewhere(&self, column: &str) -> bool {
+        self.project_index
+            .as_ref()
+            .is_some_and(|index| index.all_written_columns.contains(column))
+    }
+
     // A column read off a frame of unknown columns that the file names nowhere else, one slip
     // from exactly one name the file or the project modules it imports do mention.
     pub(super) fn report_likely_typos(&self, module: &ModModule, errors: &mut Vec<LintError>) {
@@ -220,6 +226,7 @@ impl Linter {
                 imported.extend(members.iter().cloned());
             }
         }
+        imported.extend(self.read_open_schema_columns());
         let mut literals: HashMap<String, usize> = HashMap::new();
         let mut named = NameMentions {
             counts: &mut literals,
@@ -241,7 +248,10 @@ impl Linter {
             }
             if counts.get(&column).copied().unwrap_or(0) != 1
                 || imported.contains(&column)
-                || !reported.insert((line, col))
+                || !reported.insert((line, column.clone()))
+                || is_reported_unknown(errors, line, &column)
+                || self.matches_read_schema(&column)
+                || self.is_written_elsewhere(&column)
             {
                 continue;
             }
@@ -268,6 +278,13 @@ impl Linter {
             }
         }
     }
+}
+
+fn is_reported_unknown(errors: &[LintError], line: usize, column: &str) -> bool {
+    let start = format!("Column '{column}' ");
+    errors
+        .iter()
+        .any(|e| e.line == line && e.code == CODE_UNKNOWN_COLUMN && e.message.starts_with(&start))
 }
 
 // How often each name is mentioned: string literals (whole, and the words of one that is not

@@ -152,6 +152,26 @@ impl Linter {
                 continue;
             }
         }
+        self.load_open_columns(index);
+    }
+
+    // What the project's schemas this file can reach allow beyond the columns they name.
+    fn load_open_columns(&mut self, index: &ProjectIndex) {
+        if index.all_open_columns.is_empty() {
+            return;
+        }
+        for local in self.schemas.keys().cloned().collect::<Vec<_>>() {
+            let imported = self.imported_module_files.get(&local);
+            let open = match imported {
+                Some((file, name)) => match index.files.get(file) {
+                    Some(entry) if entry.schemas.contains_key(name) => entry.open_columns.get(name),
+                    _ => index.all_open_columns.get(name),
+                },
+                None => index.all_open_columns.get(&local),
+            };
+            let open = open.cloned();
+            self.set_open_columns(&local, open);
+        }
     }
 
     fn load_imported_modules(
@@ -260,6 +280,7 @@ impl Linter {
                     all_schemas,
                     all_schema_locations,
                 );
+                self.import_frame_fields(entry, (name, name), all_schemas, all_schema_locations);
                 self.import_helper_summary(entry, name, None, name);
                 self.import_contract(
                     entry,
@@ -289,11 +310,13 @@ impl Linter {
             if local != name {
                 if let Some(cols) = self.schemas.get(name).cloned() {
                     self.schemas.insert(local.to_string(), cols);
+                    self.set_open_columns(local, self.open_columns.get(name).cloned());
                 }
                 if let Some(loc) = self.schema_locations.get(name).cloned() {
                     self.schema_locations.insert(local.to_string(), loc);
                 }
             }
+            self.import_frame_fields(entry, (name, local), all_schemas, all_schema_locations);
             self.import_helper_summary(entry, name, None, local);
             self.import_contract(
                 entry,

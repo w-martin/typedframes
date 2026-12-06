@@ -72,7 +72,7 @@ pub(crate) fn dtype_class_columns(class_def: &ast::StmtClassDef) -> Option<Vec<(
 }
 
 /// Names a schema class lists that a frame need not have: each `ColumnSet`/`ColumnGroup`'s own
-/// name, and the members of a `regex=True` set, which are patterns.
+/// name, and the members of a `regex=True` set or field, which are patterns.
 pub(crate) fn class_unrequired_columns(class_def: &ast::StmtClassDef) -> Vec<String> {
     let mut names = Vec::new();
     for stmt in &class_def.body {
@@ -92,6 +92,13 @@ pub(crate) fn class_unrequired_columns(class_def: &ast::StmtClassDef) -> Vec<Str
             Expr::Attribute(a) => a.attr.as_str(),
             _ => continue,
         };
+        if constructor == "Field" && is_regex(call) {
+            names.extend(
+                dtypes::keyword_value(call, "alias")
+                    .and_then(extract_string_literal)
+                    .map(str::to_string),
+            );
+        }
         if !matches!(constructor, "ColumnSet" | "ColumnGroup") {
             continue;
         }

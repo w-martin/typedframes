@@ -35,15 +35,14 @@ def main() -> None:
     # We load users (UserSchema) but pass to function expecting orders (OrderSchema)
     users = load_users()
     process_orders(users)
-    # mypy catches this as a DataFrame type mismatch. typedframes' standalone
-    # checker independently catches it too, via missing-column: process_orders'
-    # OrderSchema-annotated parameter requires {order_id, amount}, but 'users'
-    # only carries {user_id, email} — no type checker needed for this one.
+    # mypy catches this as a DataFrame type mismatch. typedframes reports it (missing-column)
+    # only if UserSchema's Config sets `strict = True`: without it, pandera lets 'users' hold
+    # other columns, so order_id and amount may be there.
 
     # Issue 1: Accessing non-existent column
     users = load_users()
-    # 'name' column doesn't exist in UserSchema — pandera/mypy miss this
-    print(users["name"])  # typedframes: unknown-column Column 'name' does not exist in UserSchema
+    # 'name' column isn't declared in UserSchema — pandera/mypy miss this
+    print(users["name"])  # typedframes: unknown-column if UserSchema is strict
 
     # Issue 2: Mutation breaks tracking
     users = load_users()  # Has UserSchema
@@ -53,4 +52,4 @@ def main() -> None:
     # Issue 3: Column name typo
     users = load_users()
     # pandera/mypy miss this typo — typedframes catches it
-    print(users["emai"])  # typedframes: unknown-column Column 'emai' does not exist in UserSchema
+    print(users["emai"])  # typedframes: likely-column-typo (unknown-column if UserSchema is strict)

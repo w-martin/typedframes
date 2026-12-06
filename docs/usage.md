@@ -262,7 +262,26 @@ earlier in the same method count; a call that can reach `self` (`self.refresh()`
 starts it over. `suggest` never narrows a load stored on `self`, and withholds a load whose frame
 later reads a name that a rename or drop on it took away.
 
-A read of a column on such a frame ahead of the only statement that gives the frame that column
+A frame held in an *annotated* field is expected to have its schema's columns, wherever the object goes:
+
+```python
+@dataclass(frozen=True)
+class Members:
+    frame: Annotated[pd.DataFrame, MemberSchema]
+
+
+def fit(members: Members) -> None:
+    members.frame["spnd"]  # likely-column-typo
+```
+
+The field may be annotated in the class body, as a property's return type, or through `__init__`
+(`self.frame = frame`, with `frame` an annotated parameter). The object must be a parameter annotated
+with the class, a local built by calling it, or an attribute of `self` holding one; an object returned
+by a function is not followed. Any code holding the object may have added columns to its frame, so a
+column the schema does not name is accepted; only a near miss is reported, as the warning
+`likely-column-typo`.
+
+A read of a column on a frame known only by name ahead of the only statement that gives the frame that column
 (`df["blend"] = df["prior"] * 2` and then `df["prior"] = ...`) raises the warning
 `column-read-before-assignment`. It cannot be an error, since the data may already carry the column;
 a statement that reads the column it writes (`df["x"] = df["x"].fillna(0)`) is taken as proof it did.
@@ -1363,7 +1382,9 @@ effect at the call site) and through a `.sql` file
 (`Path("query.sql").read_text()`, project-root-relative only), and through a query accessor:
 `query.inference`, where `query` is imported from a module whose folder holds `inference.sql`.
 That also works when the reference is handed to a call already known to return a frame, such as
-an injected repository's `repo.get(query.inference)` declared `-> pd.DataFrame`; template
+an injected repository's `repo.get(query.inference)` declared `-> pd.DataFrame`, and to a method of
+a class the checker cannot read (see
+[`docs/api/cli.md`](api/cli.md#sql-and-warehouse-column-inference)); template
 placeholders (`{{ x }}`, `{% ... %}`, `${x}`, `{x}`, `%(x)s`) are neutralised before parsing, and a
 `SELECT` list that depends on one is left unresolved. SQLAlchemy's `text(...)`
 and Core `select(Model.col1, Model.col2, ...)` (against a declarative model's columns)
@@ -1396,8 +1417,14 @@ A pandera `DataFrameModel` works as a schema wherever typedframes reads one: in 
 (`DataFrame[Members]`) and in `Members.validate(df)`, whose result has the model's columns. So
 does a `pa.DataFrameSchema({"member_id": pa.Column(str), ...})` assigned at module level with
 literal column keys, through `MEMBERS.validate(df)`, in its own file or imported from another.
-Both are treated as closed, like a typedframes schema: reading a column the schema doesn't
-declare is an `unknown-column` error. `suggest` counts a validation as reading the schema's
+
+As in pandera, only `strict=True` or `strict="filter"` (in the model's `Config`, inherited from a
+base model, or passed to `DataFrameSchema`) rules out columns the schema doesn't declare: reading
+one is then an `unknown-column` error. Otherwise the frame may hold other columns, so reading one is
+allowed, and a near miss of a declared name raises the warning `likely-column-typo`. A field's
+`alias=` is its column's name, and with `regex=True` any column the pattern matches is declared.
+
+`suggest` counts a validation as reading the schema's
 columns; its suggestion is `review`, since a `strict=True` schema would no longer see the extra
 columns it rejects.
 

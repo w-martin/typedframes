@@ -1457,6 +1457,7 @@ version = "0.16.0"
 dependencies = [
  "anyhow",
  "criterion",
+ "regex",
  "rmp-serde",
  "ruff_diagnostics",
  "ruff_notebook",

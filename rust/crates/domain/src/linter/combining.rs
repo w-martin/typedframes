@@ -133,6 +133,9 @@ impl Linter {
         // frame's columns doesn't make it any more complete.
         if suffixes_unknown || operands.iter().any(|s| self.schema_is_unresolved(s)) {
             self.unresolved_schemas.insert(combined_schema_name.clone());
+            if !suffixes_unknown {
+                self.inherit_openness(&combined_schema_name, &operands);
+            }
         } else if merge_call.is_some_and(merge_is_modelled)
             && operands.iter().all(|s| self.schema_set_exact(s))
         {

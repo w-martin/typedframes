@@ -170,7 +170,9 @@ impl Linter {
         current_line: usize,
         current_col: usize,
     ) {
-        if self.unresolved_schemas.contains(schema_name) {
+        if self.unresolved_schemas.contains(schema_name)
+            && !self.is_open_by_declaration(schema_name)
+        {
             self.record_untyped_site(var_hint, current_line, current_col);
         } else {
             self.dataframes_typed += 1;
@@ -242,7 +244,7 @@ impl Linter {
             self.count_mutation_leg(base_schema, None, var_hint, current_line, current_col);
         let mut known = known;
         for column in base_schema
-            .and_then(|b| self.partial_columns.get(b))
+            .and_then(|b| self.known_open_columns(b))
             .cloned()
             .unwrap_or_default()
         {
@@ -255,12 +257,11 @@ impl Linter {
     }
 
     pub(super) fn is_known_on_open_leg(&self, schema_name: &str, column: &str) -> bool {
-        self.partial_columns
-            .get(schema_name)
+        self.known_open_columns(schema_name)
             .is_some_and(|known| known.iter().any(|c| c == column))
     }
 
-    fn unresolved_root_of(&self, schema_name: &str) -> String {
+    pub(super) fn unresolved_root_of(&self, schema_name: &str) -> String {
         self.unresolved_root
             .get(schema_name)
             .cloned()
@@ -270,9 +271,11 @@ impl Linter {
     // Whether this is the first `unverifiable-column` for the frame `schema_name` belongs
     // to; later ones add nothing the first did not say.
     pub(super) fn first_unverifiable_report(&self, schema_name: &str) -> bool {
-        self.reported_unverifiable
-            .borrow_mut()
-            .insert(self.unresolved_root_of(schema_name))
+        !self.is_open_by_declaration(schema_name)
+            && self
+                .reported_unverifiable
+                .borrow_mut()
+                .insert(self.unresolved_root_of(schema_name))
     }
 
     pub(super) fn unverifiable_message(&self, col_name: &str, schema_name: &str) -> String {

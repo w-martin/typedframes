@@ -39,7 +39,7 @@ impl Linter {
         // for arbitrary transform functions).
         for target in &assign.targets {
             if let ControlFlow::Break(_) =
-                self.check_columns_assignment(assign, current_line, target)
+                self.check_columns_assignment(assign, (current_line, current_col), target)
             {
                 continue;
             }
@@ -50,7 +50,7 @@ impl Linter {
     fn check_columns_assignment(
         &mut self,
         assign: &ruff_python_ast::StmtAssign,
-        current_line: usize,
+        (current_line, current_col): (usize, usize),
         target: &Expr,
     ) -> ControlFlow<()> {
         if let Expr::Attribute(target_attr) = target {
@@ -67,17 +67,25 @@ impl Linter {
             if rhs_recv != target_recv.id.as_str() {
                 return ControlFlow::Break(());
             }
-            if let Some((schema_name, _)) = self.variables.get(target_recv.id.as_str()).cloned() {
-                if let Some(base_cols) = self.schemas.get(&schema_name).cloned() {
-                    let new_cols: Vec<String> = base_cols.iter().map(|c| fold.apply(c)).collect();
-                    let new_schema =
-                        self.make_inferred_schema(new_cols, target_recv.id.as_str(), current_line);
-                    self.variables
-                        .insert(target_recv.id.to_string(), (new_schema, current_line));
-                }
-            }
+            self.fold_column_names(target_recv.id.as_str(), fold, (current_line, current_col));
         }
         ControlFlow::Continue(())
+    }
+
+    fn fold_column_names(&mut self, recv: &str, fold: CaseFold, (line, col): (usize, usize)) {
+        let Some((schema, _)) = self.variables.get(recv).cloned() else {
+            return;
+        };
+        let Some(columns) = self.schemas.get(&schema) else {
+            return;
+        };
+        let folded = if self.names_every_column(&schema) {
+            let columns = columns.iter().map(|c| fold.apply(c)).collect();
+            self.make_inferred_schema(columns, recv, line)
+        } else {
+            self.count_mutation_leg(Some(&schema), None, recv, line, col)
+        };
+        self.variables.insert(recv.to_string(), (folded, line));
     }
 
     pub(super) fn assign_loc_selection(
@@ -202,24 +210,19 @@ impl Linter {
         errors: &mut Vec<LintError>,
         current_line: usize,
         current_col: usize,
-        cols: &Vec<String>,
-        base_schema: &String,
+        cols: &[String],
+        base_schema: &str,
         base_def_line: &usize,
     ) {
-        let base_cols = self.schemas.get(base_schema).cloned().unwrap_or_default();
-        if !base_cols.is_empty() {
-            for col in cols {
-                if !base_cols.contains(col) {
-                    let schema_display = self.schema_display(base_schema, *base_def_line);
-                    errors.push(LintError {
-                        line: current_line,
-                        col: current_col,
-                        code: CODE_UNKNOWN_COLUMN.to_string(),
-                        message: format!("Column '{}' does not exist in {}", col, schema_display),
-                        severity: "error".to_string(),
-                    });
-                }
-            }
+        for col in cols.iter().filter(|c| self.lacks_column(base_schema, c)) {
+            let schema_display = self.schema_display(base_schema, *base_def_line);
+            errors.push(LintError {
+                line: current_line,
+                col: current_col,
+                code: CODE_UNKNOWN_COLUMN.to_string(),
+                message: format!("Column '{}' does not exist in {}", col, schema_display),
+                severity: "error".to_string(),
+            });
         }
     }
 

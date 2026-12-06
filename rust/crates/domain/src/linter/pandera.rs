@@ -4,9 +4,10 @@ impl Linter {
     // Module-level pandera `DataFrameSchema` objects, registered as schemas under their
     // variable name. Through the index, a file importing the name resolves it too.
     pub(super) fn register_dataframe_schemas(&mut self, body: &[Stmt]) {
-        for (name, columns) in ast_extract::module_dataframe_schemas(body) {
+        for (name, columns, open) in ast_extract::module_dataframe_schemas(body) {
             let (line, _) = self.source_location(name.range().start());
             self.schemas.insert(name.id.to_string(), columns);
+            self.set_open_columns(name.id.as_str(), Some(open));
             self.schema_locations
                 .insert(name.id.to_string(), (self.file_display.clone(), line));
         }

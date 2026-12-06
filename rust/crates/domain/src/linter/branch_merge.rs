@@ -121,10 +121,7 @@ impl Linter {
         for (schema, _) in bindings {
             let here = if self.schema_is_unresolved(schema) {
                 unresolved = true;
-                self.partial_columns
-                    .get(schema)
-                    .cloned()
-                    .unwrap_or_default()
+                self.known_open_columns(schema).cloned().unwrap_or_default()
             } else {
                 let cols = self.schemas.get(schema).cloned().unwrap_or_default();
                 let new: Vec<String> = cols
@@ -143,6 +140,8 @@ impl Linter {
         if unresolved {
             let merged = self.make_inferred_schema(Vec::new(), name, line);
             self.unresolved_schemas.insert(merged.clone());
+            let sources: Vec<String> = bindings.iter().map(|(s, _)| s.clone()).collect();
+            self.inherit_openness(&merged, &sources);
             self.partial_columns
                 .insert(merged.clone(), certain.unwrap_or_default());
             return merged;

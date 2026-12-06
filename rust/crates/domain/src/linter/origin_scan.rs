@@ -139,7 +139,7 @@ impl Linter {
         pos: (usize, usize),
         var: &str,
     ) -> ControlFlow<()> {
-        if var.starts_with(crate::self_frames::SELF_PREFIX) || var.contains('[') {
+        if var.contains(['.', '[']) {
             return ControlFlow::Break(());
         }
         if in_loop {

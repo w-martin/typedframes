@@ -227,7 +227,16 @@ impl Linter {
         defined_line: &usize,
         col_name: &str,
     ) {
-        if self.schema_is_unresolved(schema_name) {
+        if self.rules_out_column(schema_name, col_name) {
+            self.report_ruled_out(
+                schema_name,
+                *defined_line,
+                col_name,
+                subscript.range().start(),
+                errors,
+            );
+        } else if self.schema_is_unresolved(schema_name) {
+            self.note_open_schema_read(schema_name);
             let (line, col) = self.source_location(subscript.range().start());
             if !self.is_known_on_open_leg(schema_name, col_name) {
                 self.unknown_frame_reads

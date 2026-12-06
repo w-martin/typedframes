@@ -332,7 +332,7 @@ fn column_call(expr: &Expr) -> Option<&ast::ExprCall> {
     (name == "Column").then_some(call)
 }
 
-fn keyword_value<'a>(call: &'a ast::ExprCall, name: &str) -> Option<&'a Expr> {
+pub(super) fn keyword_value<'a>(call: &'a ast::ExprCall, name: &str) -> Option<&'a Expr> {
     call.arguments
         .keywords
         .iter()

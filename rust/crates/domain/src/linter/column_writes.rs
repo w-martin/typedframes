@@ -122,7 +122,9 @@ impl Linter {
         let Some((schema_name, _)) = self.variables.get(recv).cloned() else {
             return;
         };
-        if self.schema_is_unresolved(&schema_name) || !schema_name.starts_with("__inferred_") {
+        if !self.can_rule_out_columns(&schema_name)
+            && (self.schema_is_unresolved(&schema_name) || !schema_name.starts_with("__inferred_"))
+        {
             return;
         }
         let known = self.schemas.get(&schema_name).cloned().unwrap_or_default();

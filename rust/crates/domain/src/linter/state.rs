@@ -128,6 +128,12 @@ pub struct Linter {
     // down the file still needs to be recognized when its assignment is visited
     // earlier. Consulted only when recording `unresolved_dataframe_shaped_calls`.
     pub(crate) dataframe_shaped_usage: std::collections::HashSet<String>,
+    pub(super) result_uses: call_sites::ResultUses,
+    pub(crate) written_columns: std::collections::BTreeSet<String>,
+    // The start of the function being visited, and the class of each name in it that holds one
+    // object throughout.
+    pub(super) current_function: Option<ruff_text_size::TextSize>,
+    pub(super) instance_classes: HashMap<String, String>,
     // Every `x = call(...)` assignment where `call` didn't match any recognized
     // DataFrame origin pattern, but `x` is later used the way a DataFrame is used
     // (per `dataframe_shaped_usage`). Purely a data-collection side channel — does
@@ -303,6 +309,11 @@ pub struct Linter {
     // Schema class -> the names it lists that a frame need not have (see
     // `ast_extract::class_unrequired_columns`).
     pub(crate) unrequired_columns: HashMap<String, Vec<String>>,
+    // Schemas that allow columns they do not name. Their frames are `unresolved_schemas`, so
+    // nothing derived from one is checked as if its columns were all known.
+    pub(crate) open_columns: HashMap<String, ast_extract::OpenColumns>,
+    // The open schemas whose frames this file reads columns off.
+    pub(super) read_open_schemas: std::cell::RefCell<std::collections::BTreeSet<String>>,
     // Inferred schema -> the dtypes its source or derivation made certain.
     pub(super) frame_dtypes: HashMap<String, ast_extract::DtypeTable>,
     // Schemas of frames something may have written to: their dtypes are no longer known.
@@ -407,6 +418,11 @@ pub struct Linter {
     // never to resolve an actual column set (that precision lives in
     // `current_self_attrs`/`class_methods`, both unaffected by this field).
     pub(crate) all_self_attr_origins: HashMap<String, SelfAttrOrigin>,
+    // Frame fields of this file's and imported classes, and the frames each function reaches
+    // through them (see `object_frames`).
+    pub(crate) frame_fields: FrameFields,
+    pub(super) declared_frames: object_frames::DeclaredFrames,
+    pub(super) declared_names: std::collections::HashSet<(String, String)>,
     // Frames stored on `self`, by the start of each method they are rewritten in.
     pub(super) method_frames: crate::self_frames::MethodFrames,
     // Class name -> {method name -> return schema name}, for every class VISITED SO

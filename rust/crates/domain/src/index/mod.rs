@@ -148,6 +148,15 @@ pub(crate) struct IndexEntry {
     // This file's `Linter::unrequired_columns`.
     #[serde(default)]
     pub(crate) unrequired_columns: HashMap<String, Vec<String>>,
+    // This file's `Linter::open_columns`.
+    #[serde(default)]
+    pub(crate) open_columns: HashMap<String, ast_extract::OpenColumns>,
+    // This file's `Linter::frame_fields`.
+    #[serde(default)]
+    pub(crate) frame_fields: crate::linter::FrameFields,
+    // The columns this file writes by name, on any frame.
+    #[serde(default)]
+    pub(crate) written_columns: std::collections::BTreeSet<String>,
     // This file's `Linter::declared_dtypes`.
     #[serde(default)]
     pub(crate) schema_dtypes: HashMap<String, ast_extract::DeclaredTable>,
@@ -249,6 +258,12 @@ pub struct ProjectIndex {
     // Every file's `unrequired_columns`; the first file to define a schema wins.
     #[serde(default)]
     pub(crate) all_unrequired_columns: HashMap<String, Vec<String>>,
+    // Every file's `open_columns`; a name two files define is as open as the more open one.
+    #[serde(default)]
+    pub(crate) all_open_columns: HashMap<String, ast_extract::OpenColumns>,
+    // Every file's `written_columns`.
+    #[serde(default)]
+    pub(crate) all_written_columns: std::collections::BTreeSet<String>,
     // Every file's annotation aliases, less any name two files define differently.
     #[serde(default)]
     pub(crate) all_annotation_aliases: HashMap<String, crate::linter::AnnotatedFrame>,

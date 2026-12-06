@@ -28,6 +28,7 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
 rmp-serde = "1.3.1"
 anyhow = "1.0.105"
+regex = { version = "1.13", default-features = false, features = ["std", "unicode-case", "unicode-perl"] }
 toml = { version = "1.2.3", features = ["preserve_order"] }
 sqlparser = { version = "0.64", default-features = false, features = ["std", "recursive-protection"] }
 clap = { version = "4.6.10", features = ["derive"] }

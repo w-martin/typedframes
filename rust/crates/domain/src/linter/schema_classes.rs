@@ -87,6 +87,7 @@ impl Linter {
         errors: &mut Vec<LintError>,
     ) {
         let (class_def_line, _) = self.source_location(class_def.range().start());
+        self.set_open_columns(class_def.name.as_str(), None);
         let is_schema = class_def.bases().iter().any(|base| match base {
             Expr::Attribute(attr) => ast_extract::is_schema_base(attr.attr.as_str()),
             Expr::Name(name) => {
@@ -129,6 +130,7 @@ impl Linter {
             // its columns; later bases can shadow earlier ones by appending, but
             // duplicate column names are left for the schema author to resolve.
             self.register_schema_class_collect_inherited_columns(class_def, errors, class_def_line);
+            self.register_open_columns(class_def);
         } else if ast_extract::class_body_has_tablename(class_def) {
             // SQLAlchemy declarative model: `class Order(Base): __tablename__ =
             // "orders"; ...`. Detected structurally, via `__tablename__` in the
@@ -274,7 +276,7 @@ fn annotated_column_constructor(
     call: &ruff_python_ast::ExprCall,
     f: &str,
 ) {
-    if f == "Column" {
+    if matches!(f, "Column" | "Field") {
         annotated_column_alias(columns, name, col_added, call);
     } else if f == "ColumnSet" || f == "ColumnGroup" {
         annotated_column_set(columns, name, col_added, call);
@@ -381,7 +383,7 @@ fn assigned_column_constructor(
     call: &ruff_python_ast::ExprCall,
     f: &str,
 ) {
-    if f == "Column" {
+    if matches!(f, "Column" | "Field") {
         assigned_column_alias(columns, name, col_added, call);
     } else if f == "ColumnSet" || f == "ColumnGroup" {
         assigned_column_set(columns, name, col_added, call);

@@ -20,9 +20,13 @@ impl Linter {
             return;
         };
         let method = attr.attr.as_str();
+        let adds_index = method == "reset_index"
+            && self.can_rule_out_columns(&schema_name)
+            && !resets_index_dropping(call);
         if !self.runs_in_place(call)
-            || ROW_PASSTHROUGH_METHODS.contains(&method)
-            || SCHEMA_PRESERVING_METHODS.contains(&method)
+            || !adds_index
+                && (ROW_PASSTHROUGH_METHODS.contains(&method)
+                    || SCHEMA_PRESERVING_METHODS.contains(&method))
         {
             return;
         }
@@ -108,7 +112,7 @@ impl Linter {
             let Some((schema_name, _)) = self.variables.get(recv).cloned() else {
                 continue;
             };
-            if self.schema_is_unresolved(&schema_name) {
+            if self.schema_is_unresolved(&schema_name) && !self.can_rule_out_columns(&schema_name) {
                 continue;
             }
             let base_cols = self.schemas.get(&schema_name).cloned().unwrap_or_default();

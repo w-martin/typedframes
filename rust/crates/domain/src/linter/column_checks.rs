@@ -55,6 +55,7 @@ impl Linter {
         errors: &mut Vec<LintError>,
     ) {
         let Some((columns, display)) = self.expr_frame_columns(frame) else {
+            self.check_names_against_patterns(frame, names, at, errors);
             return;
         };
         for name in names.iter().filter(|n| !columns.contains(n)) {

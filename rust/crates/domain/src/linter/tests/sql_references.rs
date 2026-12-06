@@ -124,3 +124,93 @@ fn test_should_read_a_sql_path_literal_handed_to_a_repository() {
         errors[0].message
     );
 }
+
+#[test]
+fn test_should_read_the_sql_attribute_of_a_query_accessor() {
+    let main = "from app.ports import Repository\nfrom app.queries import query\n\n\ndef run(repo: Repository):\n    df = repo.get(Request(sql=query.members.sql, params={}))\n    return df[\"spnd\"]\n";
+
+    let errors = check_with_queries("SELECT member_id, spend FROM members", main);
+
+    assert_eq!(codes_of(&errors), [("unknown-column", 7)], "{errors:#?}");
+}
+
+#[test]
+fn test_should_take_the_sql_columns_of_a_repository_it_cannot_see() {
+    for load in [
+        "def run(repo: Warehouse):\n    df = repo.get(Dto(sql=query.members.sql))\n",
+        "def run(repo):\n    df = repo.get(query.members)\n",
+        "def run():\n    df = Warehouse().get(query.members)\n",
+    ] {
+        let main = format!(
+            "from unseen import Dto, Warehouse\nfrom app.queries import query\n\n\n{load}    print(df[[\"member_id\", \"SPEND\"]])\n    return df[\"spnd\"]\n"
+        );
+
+        let errors = check_with_queries("SELECT member_id, spend FROM members", &main);
+
+        assert_eq!(
+            codes_of(&errors),
+            [("unknown-column", 8)],
+            "{load}: {errors:#?}"
+        );
+    }
+}
+
+#[test]
+fn test_should_not_take_a_rendered_template_or_a_cursor_for_a_frame() {
+    let main = "from jinja2 import Environment\nfrom app.queries import query\n\n\ndef run(env: Environment, cursor: Cursor):\n    template = env.from_string(query.members)\n    rows = cursor.execute(query.members)\n    return template.render(), rows[\"anything\"]\n";
+
+    let errors = check_with_queries("SELECT member_id, spend FROM members", main);
+
+    assert!(errors.is_empty(), "{errors:#?}");
+}
+
+#[test]
+fn test_should_not_take_an_unseen_result_for_a_frame_without_evidence() {
+    for body in [
+        "def run(client: Client):\n    resp = client.submit(query.members)\n    return resp[\"member_id\"], resp[\"rows\"]\n",
+        "def run(repo: Client):\n    df = repo.join(query.members, query.members)\n    return df[[\"member_id\", \"other\"]]\n",
+        "def run(client):\n    resp = client.start_query(QueryString=query.members)\n    return resp[\"QueryId\"]\n",
+        "def run(client: Client):\n    resp = client.start_query(QueryString=query.members)\n    return resp[\"QueryId\"]\n",
+        "class Store:\n    def get(self, sql) -> dict: ...\n\n\ndef run():\n    store = Store()\n    row = store.get(query.members)\n    return row[\"member_id\"], row[\"status\"]\n",
+    ] {
+        let main = format!("from unseen import Client\nfrom app.queries import query\n\n\n{body}");
+
+        let errors = check_with_queries("SELECT member_id, spend FROM members", &main);
+
+        assert!(errors.is_empty(), "{body}: {errors:#?}");
+    }
+}
+
+#[test]
+fn test_should_forget_the_columns_of_an_unseen_load_after_a_merge() {
+    let main = "from unseen import Warehouse\nfrom app.queries import query\n\n\ndef run(repo: Warehouse, regions):\n    df = repo.get(query.members)\n    df = df.merge(regions, on=\"member_id\")\n    return df[\"region\"]\n";
+
+    let errors = check_with_queries("SELECT member_id, spend FROM members", main);
+
+    assert!(errors.is_empty(), "{errors:#?}");
+}
+
+#[test]
+fn test_should_only_warn_of_a_near_miss_when_a_result_is_just_read_by_key() {
+    let main = "from unseen import Warehouse\nfrom app.queries import query\n\n\ndef run(repo: Warehouse):\n    df = repo.get(query.members)\n    return df[\"member_id\"], df[\"spnd\"]\n";
+
+    let errors = check_with_queries("SELECT member_id, spend FROM members", main);
+
+    assert_eq!(
+        codes_of(&errors),
+        [("likely-column-typo", 7)],
+        "{errors:#?}"
+    );
+}
+
+#[test]
+fn test_should_not_judge_a_result_by_what_its_name_holds_later() {
+    let main = "import pandas as pd\nfrom app.queries import query\n\n\ndef run(client) -> pd.DataFrame:\n    result = client.fetch(query.members)\n    if result[\"state\"] == \"FAILED\":\n        raise RuntimeError(result[\"error\"])\n    result = pd.DataFrame(result[\"rows\"])\n    return result\n";
+
+    let errors = check_with_queries("SELECT member_id, spend FROM members", main);
+
+    assert!(
+        errors.iter().all(|e| e.code != CODE_UNKNOWN_COLUMN),
+        "{errors:#?}"
+    );
+}

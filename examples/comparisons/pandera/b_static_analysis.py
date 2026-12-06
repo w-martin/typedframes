@@ -13,9 +13,9 @@ Expected mypy output (pandera.mypy plugin):
 Column name errors (lines 98 and 102) are NOT caught by pandera's mypy plugin.
 
 Note: typedframes' *standalone* checker (`typedframes check`, no mypy involved)
-recognizes pandera's ``DataFrameModel``/``DataFrame[Schema]`` pattern natively
-and independently catches the wrong-schema-argument case below too, via
-missing-column — see ``main()``.
+recognizes pandera's ``DataFrameModel``/``DataFrame[Schema]`` pattern natively.
+It reports all three errors below when the models' ``Config`` sets
+``strict = True``; without it, pandera allows columns a model doesn't declare.
 """
 
 import pandas as pd
@@ -89,8 +89,8 @@ def main() -> None:
     # CAUGHT: Passing WrongSchema to function expecting OrderSchema
     # Expected error: "Argument 1 to "process_orders" has incompatible type"
     # pandera's mypy plugin catches this as a type mismatch. typedframes'
-    # standalone checker independently catches it too, via missing-column —
-    # no mypy required, since it recognizes DataFrameModel-annotated params.
+    # standalone checker catches it too, via missing-column, when WrongSchema
+    # is strict — no mypy required.
     process_orders(wrong)
 
     # MISSED: Typo in column name (custmer_name instead of customer_name)

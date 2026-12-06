@@ -221,7 +221,10 @@ impl Linter {
             let mut base_schema = base_schema.clone();
             // `reset_index()` brings the index back as columns: a known named index, or the
             // default one as `index`. Any other index adds a column the checker can't name.
-            if func_name == "reset_index" && !self.schema_is_unresolved(&base_schema) {
+            if func_name == "reset_index"
+                && (!self.schema_is_unresolved(&base_schema)
+                    || self.can_rule_out_columns(&base_schema))
+            {
                 let known = self.schemas.get(&base_schema).cloned().unwrap_or_default();
                 base_schema = match self.returned_expr_columns(&assign.value) {
                     Some(cols) if cols == known => base_schema,
@@ -305,21 +308,18 @@ impl Linter {
         current_line: usize,
         current_col: usize,
         base_info: &Option<(String, usize)>,
-        cols: &Vec<String>,
+        cols: &[String],
     ) {
         if let Some((base_schema, base_def_line)) = base_info {
-            let base_cols = self.schemas.get(base_schema).cloned().unwrap_or_default();
-            for col in cols {
-                if !base_cols.contains(col) {
-                    let schema_display = self.schema_display(base_schema, *base_def_line);
-                    errors.push(LintError {
-                        line: current_line,
-                        col: current_col,
-                        code: CODE_UNKNOWN_COLUMN.to_string(),
-                        message: format!("Column '{}' does not exist in {}", col, schema_display),
-                        severity: "error".to_string(),
-                    });
-                }
+            for col in cols.iter().filter(|c| self.lacks_column(base_schema, c)) {
+                let schema_display = self.schema_display(base_schema, *base_def_line);
+                errors.push(LintError {
+                    line: current_line,
+                    col: current_col,
+                    code: CODE_UNKNOWN_COLUMN.to_string(),
+                    message: format!("Column '{}' does not exist in {}", col, schema_display),
+                    severity: "error".to_string(),
+                });
             }
         }
     }

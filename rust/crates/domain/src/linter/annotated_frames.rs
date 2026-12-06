@@ -327,7 +327,7 @@ fn aliases_defined(body: &[Stmt]) -> Vec<(String, AnnotatedFrame)> {
     found
 }
 
-fn dotted_name(expr: &Expr) -> Option<String> {
+pub(super) fn dotted_name(expr: &Expr) -> Option<String> {
     match expr {
         Expr::Name(name) => Some(name.id.to_string()),
         Expr::Attribute(attr) => Some(format!("{}.{}", dotted_name(&attr.value)?, attr.attr)),

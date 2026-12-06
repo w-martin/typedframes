@@ -7,7 +7,14 @@ impl Linter {
         func_def: &ruff_python_ast::StmtFunctionDef,
     ) {
         let (fn_def_line, _) = self.source_location(func_def.range().start());
+        // A nested function sees the objects around it.
+        let mut classes = self.instance_classes.clone();
+        classes.extend(receiver_classes(func_def));
+        let outer_classes = std::mem::replace(&mut self.instance_classes, classes);
+        let outer_function = self.current_function.replace(func_def.range().start());
         self.visit_function_body(errors, func_def, fn_def_line);
+        self.current_function = outer_function;
+        self.instance_classes = outer_classes;
         // Infer a column *contract* for the function's first parameter: every
         // column subscripted directly off that parameter or a variable derived
         // from it (`param["col"]`, or `x["col"]` where `x = param` / `x = f(param)`),
@@ -176,21 +183,7 @@ impl Linter {
                 );
             }
         }
-        for name in self
-            .method_frames
-            .get(&func_def.range().start())
-            .cloned()
-            .unwrap_or_default()
-        {
-            self.variables.remove(&name);
-            self.open_frames.insert(
-                name,
-                OpenFrame {
-                    depth: self.block_depth + 1,
-                    ..OpenFrame::default()
-                },
-            );
-        }
+        self.enter_held_frames(func_def, fn_def_line);
         let returns = func_def
             .returns
             .as_deref()
@@ -236,6 +229,26 @@ impl Linter {
                 .insert(func_def.name.to_string(), OPEN_FRAME_MARKER.to_string());
         }
         outer_record_params
+    }
+
+    // The frames a function reaches through `self` and other objects, as they are at its entry.
+    fn enter_held_frames(&mut self, func_def: &ast::StmtFunctionDef, fn_def_line: usize) {
+        for name in self
+            .method_frames
+            .get(&func_def.range().start())
+            .cloned()
+            .unwrap_or_default()
+        {
+            self.variables.remove(&name);
+            self.open_frames.insert(
+                name,
+                OpenFrame {
+                    depth: self.block_depth + 1,
+                    ..OpenFrame::default()
+                },
+            );
+        }
+        self.bind_declared_frames(func_def, fn_def_line);
     }
 
     fn visit_function_parameters(

@@ -64,6 +64,9 @@ pub(crate) fn index_source(
     let schema_dtypes = linter.declared_dtypes;
     let annotation_aliases = linter.annotation_aliases;
     let unrequired_columns = linter.unrequired_columns;
+    let open_columns = linter.open_columns;
+    let frame_fields = linter.frame_fields;
+    let written_columns = linter.written_columns;
     Some((
         IndexEntry {
             schemas,
@@ -72,6 +75,9 @@ pub(crate) fn index_source(
             schema_dtypes,
             annotation_aliases,
             unrequired_columns,
+            open_columns,
+            frame_fields,
+            written_columns,
             functions,
             exports,
             imports,

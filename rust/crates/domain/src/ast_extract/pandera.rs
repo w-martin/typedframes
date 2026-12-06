@@ -1,10 +1,33 @@
-use super::extract_dict_literal_keys;
+use super::dtypes::keyword_value;
+use super::{extract_dict_literal_keys, extract_string_literal, is_regex, is_strict, OpenColumns};
 use ruff_python_ast::{self as ast, Expr, Stmt};
 
 // The columns a pandera `DataFrameSchema({"a": Column(...), ...})` declares: the string keys
 // of its column mapping, given first or as `columns=`. A computed key or `**spread` names
 // no exact set, so it gives nothing.
 pub(crate) fn dataframe_schema_columns(expr: &Expr) -> Option<Vec<String>> {
+    extract_dict_literal_keys(column_mapping(expr)?)
+}
+
+// What the same schema allows beyond them: anything unless `strict`, and what its
+// `Column(regex=True)` keys match.
+fn dataframe_schema_open_columns(expr: &Expr) -> OpenColumns {
+    let mut open = OpenColumns::default();
+    if let Expr::Call(call) = expr {
+        open.any = !keyword_value(call, "strict").is_some_and(is_strict);
+    }
+    for item in column_mapping(expr).iter().flat_map(|dict| &dict.items) {
+        if let (Some(key), Expr::Call(column)) = (&item.key, &item.value) {
+            if is_regex(column) {
+                open.patterns
+                    .extend(extract_string_literal(key).map(str::to_string));
+            }
+        }
+    }
+    open
+}
+
+fn column_mapping(expr: &Expr) -> Option<&ast::ExprDict> {
     let Expr::Call(call) = expr else {
         return None;
     };
@@ -23,15 +46,14 @@ pub(crate) fn dataframe_schema_columns(expr: &Expr) -> Option<Vec<String>> {
             .find(|kw| kw.arg.as_ref().is_some_and(|a| a.as_str() == "columns"))
             .map(|kw| &kw.value)
     })?;
-    let Expr::Dict(dict) = mapping else {
-        return None;
-    };
-    extract_dict_literal_keys(dict)
+    mapping.as_dict_expr()
 }
 
 // `NAME = DataFrameSchema({...})` (or annotated) at the top of a module: the name and the
 // columns, so `NAME.validate(df)` can type its result here and in files importing `NAME`.
-pub(crate) fn module_dataframe_schemas(body: &[Stmt]) -> Vec<(&ast::ExprName, Vec<String>)> {
+pub(crate) fn module_dataframe_schemas(
+    body: &[Stmt],
+) -> Vec<(&ast::ExprName, Vec<String>, OpenColumns)> {
     body.iter()
         .filter_map(|stmt| {
             let (target, value) = match stmt {
@@ -44,7 +66,8 @@ pub(crate) fn module_dataframe_schemas(body: &[Stmt]) -> Vec<(&ast::ExprName, Ve
             let Expr::Name(name) = target else {
                 return None;
             };
-            Some((name, dataframe_schema_columns(value)?))
+            let columns = dataframe_schema_columns(value)?;
+            Some((name, columns, dataframe_schema_open_columns(value)))
         })
         .collect()
 }
@@ -58,7 +81,7 @@ mod tests {
         let parsed = parse_module(source).expect("parses");
         module_dataframe_schemas(&parsed.syntax().body)
             .into_iter()
-            .map(|(name, cols)| (name.id.to_string(), cols))
+            .map(|(name, cols, _)| (name.id.to_string(), cols))
             .collect()
     }
 

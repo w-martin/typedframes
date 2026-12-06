@@ -466,6 +466,10 @@ imported from another, reads as what it stands for: it is read through the modul
 (`from m2 import Frame`, `m2.Frame` after `import m2`, or a package that re-exports it), so two modules may
 each define their own `Frame`.
 
+**Frames held by other objects.** `members.frame["spnd"]` is a `likely-column-typo` warning when `members: Members` and
+the class `Members` annotates its `frame` field (a dataclass field, property, or what `__init__` stores) with a schema
+that has `spend`, in this file or another. See [the usage guide](docs/usage.md#frames-known-only-by-name).
+
 **pyrefly's schema classes.** A class with no base, decorator or method whose body is only polars dtype
 annotations (`station: pl.String`, `temp: pl.Float64`) is read as a schema, the form pyrefly checks, so the
 same class serves both tools. Like pyrefly, typedframes matches it exactly unless the annotation ends in
@@ -517,7 +521,8 @@ name written through.
   classes; the checker follows schemas across module boundaries via the project index.
 - SQL / data-warehouse column inference — the column set is inferred from a query's `SELECT` list instead of
   `usecols=`/`columns=`, including tracing the query back through a single-assignment variable, a `.sql` file, or a
-  query accessor (`repo.get(query.inference)` with `inference.sql` beside the imported `query`),
+  query accessor (`repo.get(query.inference)` with `inference.sql` beside the imported `query`, even when the
+  repository's package cannot be read),
   and dialect-aware identifier case folding (`sql_dialect` in `pyproject.toml` — see [Project-level
   configuration](docs/api/cli.md#project-level-configuration)):
   [`examples/sql_connectors/snowflake/`](examples/sql_connectors/snowflake/), [`examples/sql_connectors/bigquery/`](examples/sql_connectors/bigquery/),
@@ -1225,7 +1230,8 @@ These tools serve different purposes:
 
 Pandera schemas you already have are read as they are: a `DataFrameModel` in an annotation or in `Model.validate(df)`,
 and a module-level `pa.DataFrameSchema({...})` with literal column keys in `SCHEMA.validate(df)`, give the frame their
-columns (see [Pandera integration](docs/usage.md#pandera-integration)).
+columns. A model or schema without `strict=True` (or `"filter"`) accepts columns it does not declare, as in pandera, and
+regex columns match by pattern (see [Pandera integration](docs/usage.md#pandera-integration)).
 
 Convert typedframes schemas to [Pandera](https://pandera.readthedocs.io/) schemas for runtime validation. Define your
 schema once, get both static and runtime checking.

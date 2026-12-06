@@ -20,6 +20,9 @@ class Members(pa.DataFrameModel):
     member_id: Series[str]
     spend: Series[float]
 
+    class Config:
+        strict = True
+
 
 def score(frame: pd.DataFrame) -> pd.Series:
     members = Members.validate(frame)
@@ -45,7 +48,7 @@ fn test_should_type_the_result_of_a_dataframe_schema_object_validate() {
 import pandas as pd
 import pandera.pandas as pa
 
-MEMBERS = pa.DataFrameSchema({"member_id": pa.Column(str), "spend": pa.Column(float)})
+MEMBERS = pa.DataFrameSchema({"member_id": pa.Column(str), "spend": pa.Column(float)}, strict=True)
 
 
 def score(frame: pd.DataFrame) -> pd.Series:

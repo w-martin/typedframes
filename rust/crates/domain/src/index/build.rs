@@ -304,6 +304,7 @@ struct SchemaFacts {
     exact_schemas: std::collections::HashSet<String>,
     annotation_aliases: HashMap<String, crate::linter::AnnotatedFrame>,
     unrequired_columns: HashMap<String, Vec<String>>,
+    open_columns: HashMap<String, ast_extract::OpenColumns>,
     schema_dtypes: HashMap<String, ast_extract::DeclaredTable>,
 }
 
@@ -313,6 +314,7 @@ impl SchemaFacts {
             exact_schemas: std::collections::HashSet::new(),
             annotation_aliases: HashMap::new(),
             unrequired_columns: HashMap::new(),
+            open_columns: HashMap::new(),
             schema_dtypes: HashMap::new(),
         };
         let mut ambiguous = std::collections::HashSet::new();
@@ -336,6 +338,13 @@ impl SchemaFacts {
                     .unrequired_columns
                     .entry(name.clone())
                     .or_insert_with(|| columns.clone());
+            }
+            for (name, open) in &entry.open_columns {
+                facts
+                    .open_columns
+                    .entry(name.clone())
+                    .or_default()
+                    .include(open);
             }
             for (name, table) in &entry.schema_dtypes {
                 facts
@@ -362,6 +371,10 @@ pub(crate) fn finalise_index(
     with_callers: bool,
 ) -> ProjectIndex {
     apply_foreign_writes(fs, project_root, &mut files);
+    let all_written_columns = files
+        .values()
+        .flat_map(|e| e.written_columns.iter().cloned())
+        .collect();
     let all_schemas = compute_all_schemas(&files);
     let all_schema_locations = compute_all_schema_locations(&files);
     let facts = SchemaFacts::of(&files);
@@ -397,6 +410,8 @@ pub(crate) fn finalise_index(
         all_schema_dtypes: facts.schema_dtypes,
         all_annotation_aliases: facts.annotation_aliases,
         all_unrequired_columns: facts.unrequired_columns,
+        all_open_columns: facts.open_columns,
+        all_written_columns,
         call_site_errors: governed.call_site_errors,
         resolved_governed: governed.resolved_governed,
         called_functions,

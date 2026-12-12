@@ -345,6 +345,11 @@ impl Linter {
                             self.helper_summaries.get(&(Some(c), attr.attr.to_string()))
                         })?
                 }
+                // `T.helper(df)` for a class of this file.
+                Expr::Name(class) if self.class_bases.contains_key(class.id.as_str()) => self
+                    .class_chain(class.id.as_ref())
+                    .into_iter()
+                    .find_map(|c| self.helper_summaries.get(&(Some(c), attr.attr.to_string())))?,
                 // `module.f(df)` for a module imported with `import module`.
                 Expr::Name(module) => self.helper_summaries.get(&(
                     Some(format!("module:{}", module.id.as_str())),

@@ -166,13 +166,17 @@ fn build_index_inner(
     // a mismatch here would make a SQL-derived schema's columns differ depending on
     // whether they were read from the cached project index or inferred fresh.
     let config = load_linter_config(fs, project_root);
-    let py_files = collect_py_files(fs, project_root, &resolve_excluded_dirs(&config));
+    let excluded = resolve_excluded_dirs(&config);
+    let py_files = collect_py_files(fs, project_root, &excluded);
 
     let mut files = HashMap::new();
     let mut discovered_candidates: std::collections::HashSet<String> =
         std::collections::HashSet::new();
     let indexer = FileIndexer::new(fs, project_root, &config, cache);
+    // A module that cannot be read (not UTF-8) may store anything.
+    let mut all_read = true;
     for (file_path, indexed) in py_files.iter().zip(indexer.index_all(&py_files)) {
+        all_read &= indexed.is_some();
         if let Some((entry, candidates)) = indexed {
             discovered_candidates.extend(candidates);
             if let Some(path_str) = file_path.to_str() {
@@ -190,7 +194,11 @@ fn build_index_inner(
         &indexer,
     );
     indexer.save(true);
-    finalise_index(fs, project_root, files, true, with_callers)
+    let notebooks_read = field_stores::index_notebooks(fs, project_root, &excluded, &mut files);
+    let mut index = finalise_index(fs, project_root, files, true, with_callers);
+    index.covers_project =
+        all_read && notebooks_read && field_stores::is_project_root(fs, project_root);
+    index
 }
 
 // A configured `exclude` REPLACES DEFAULT_EXCLUDED_DIRS entirely -- it does not add to
@@ -375,6 +383,12 @@ pub(crate) fn finalise_index(
         .values()
         .flat_map(|e| e.written_columns.iter().cloned())
         .collect();
+    let reads_sql_files = files.values().any(|e| e.sql_exports.reads_sql());
+    let all_rebound = files
+        .values()
+        .flat_map(|e| e.sql_exports.rebound.iter().cloned())
+        .collect();
+    field_stores::retain_frame_stores(&mut files);
     let all_schemas = compute_all_schemas(&files);
     let all_schema_locations = compute_all_schema_locations(&files);
     let facts = SchemaFacts::of(&files);
@@ -412,15 +426,24 @@ pub(crate) fn finalise_index(
         all_unrequired_columns: facts.unrequired_columns,
         all_open_columns: facts.open_columns,
         all_written_columns,
+        reads_sql_files,
+        covers_project: false,
+        all_rebound,
+        stored_fields: std::sync::Mutex::default(),
+        resolved: std::sync::RwLock::default(),
+        found_classes: std::sync::RwLock::default(),
+        store_groups: std::sync::OnceLock::new(),
         call_site_errors: governed.call_site_errors,
         resolved_governed: governed.resolved_governed,
         called_functions,
         call_usage,
         callers_blocked,
         callers_scanned: with_callers,
-        method_agreement,
+        method_agreement: method_agreement.into(),
         overridden,
         exports_memo: ExportsMemo::default(),
+        resolve_memo: ResolveMemo::default(),
+        method_owners: std::sync::OnceLock::new(),
         package_roots: crate::config::PackageRoots::default(),
     }
 }

@@ -15,13 +15,27 @@ use std::ops::ControlFlow;
 
 mod delegates;
 mod helper;
+mod holders;
+mod hooks;
+mod identity;
 mod merge;
+mod param_scan;
+mod param_uses;
 mod passthrough;
 mod writes;
 
 pub(crate) use delegates::*;
 pub(crate) use helper::*;
+pub(crate) use holders::{grouping, holder_of, styled};
+pub(crate) use hooks::{changes_operand, edits_operand as changes_operand_body};
+pub(crate) use identity::{identity_operand, proxies};
 pub(crate) use merge::*;
+pub(crate) use param_scan::{columns_may_change, params_may_change};
+pub(crate) use param_uses::{
+    changes_first_param, indirectly_changed_by, may_change_through, Callable, BACK_REFERENCES,
+    READING_MODULES,
+};
+pub(crate) use param_uses::{gives_back_param, Resolve};
 use passthrough::*;
 pub(crate) use writes::*;
 

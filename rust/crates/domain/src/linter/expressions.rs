@@ -140,7 +140,7 @@ impl Linter {
     ) {
         if let Expr::Attribute(group_attr) = &*grouped.func {
             if group_attr.attr.as_str() == "groupby" {
-                if let Some(names) = ast_extract::extract_string_list_or_single(&subscript.slice) {
+                if let Some(names) = ast_extract::subscript_columns(&subscript.slice) {
                     let at = subscript.range().start();
                     self.check_names_against(&group_attr.value, &names, at, errors);
                     self.check_names_against_open(&group_attr.value, &names, at, errors);
@@ -296,7 +296,7 @@ impl Linter {
         {
             self.check_subscript_of_attribute(errors, subscript, indexer, pair);
         }
-        if let Some(names) = ast_extract::extract_string_list(&subscript.slice) {
+        if let Some(names) = ast_extract::subscript_column_list(&subscript.slice) {
             let is_row_indexer = matches!(
                 &*subscript.value,
                 Expr::Attribute(a) if matches!(a.attr.as_str(), "loc" | "iloc")

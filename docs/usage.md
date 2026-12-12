@@ -262,7 +262,8 @@ earlier in the same method count; a call that can reach `self` (`self.refresh()`
 starts it over. `suggest` never narrows a load stored on `self`, and withholds a load whose frame
 later reads a name that a rename or drop on it took away.
 
-A frame held in an *annotated* field is expected to have its schema's columns, wherever the object goes:
+A frame held in a field annotated as a frame (`pd.DataFrame`, with or without a schema) has the
+columns the project stores there:
 
 ```python
 @dataclass(frozen=True)
@@ -270,16 +271,109 @@ class Members:
     frame: Annotated[pd.DataFrame, MemberSchema]
 
 
+def load(repo) -> Members:
+    return Members(frame=repo.get(QueryDto(sql=queries.members.sql)))
+
+
 def fit(members: Members) -> None:
-    members.frame["spnd"]  # likely-column-typo
+    members.frame["spnd"]  # unknown-column: not selected by members.sql
 ```
+
+Every place in the project that stores into the field counts, notebooks included: a constructor
+argument, by keyword or position (through `__init__` when it copies a parameter to the field),
+including through an alias of the class, a dotted path to it, an import inside a function,
+`cls(...)` and a subclass; `obj.frame = ...`, `setattr(obj, "frame", ...)` and
+`dataclasses.replace(obj, frame=...)`; and `obj.frame["c"] = ...`, which adds `c`, also through a
+local bound to `obj.frame` or `getattr(obj, "frame")`. When each stored frame is a query result
+whose SQL the checker follows, or a frame literal (`pd.DataFrame({"member_id": [1]})`, in a test
+say), the field has the union of their columns, and reading another is `unknown-column`. A field
+read through a parameter annotated `"Members"`, or with `Members` imported under
+`if TYPE_CHECKING:`, counts the same. Anything else leaves the field to its annotation:
+- a store that is not such a result: `pd.read_parquet(...)`, a frame made from a query result
+  such as `pd.merge(..)`, one changed in place by `insert`, `pop`, `update` or `inplace=True`, a
+  query handed through a function of the project, `Members(**kwargs)`, or a load whose function
+  is not one imported from outside the project (`read_sql = lambda ..`, a parameter named
+  `read_sql`, a project module's `db.read_sql`) or whose query a local or parameter of the same
+  name may hide (`def load(MEMBERS_SQL): ..`);
+- a frame from the field, or one stored there, handed to a function or method of the project
+  that changes it in place, stores it or hands it on to one that does, or to a call outside the
+  project not known only to read it (`len`, `print`, `isinstance` and frame methods such as
+  `head` or `sum` are, unless given `**options`, which may hold `inplace=True`);
+- any other use of an attribute of the field's name, on any object, that may change or replace
+  what it holds: returned, kept in another object or container, taken back out of one
+  (`(m.frame,)[0]`, `sorted([m.frame])[0]`, `flag and m.frame`), bound by `:=` or a `case`
+  pattern, a method called on it that is not known only to read, a part of it changed
+  (`m.frame.columns.values[0] = ..`), a method that changes it taken off it without being called
+  there (`ins = m.frame.insert`, `partial(m.frame.rename, ..)`, `map(m.frame.insert, ..)`),
+  `getattr` with a computed name or handed on
+  (`reduce(getattr, ..)`), `setattr`, `attrgetter` naming it, `vars` (other than of
+  `parse_args()`), `__dict__`, an attribute fetched another way (`inspect.getmembers`,
+  `inspect.getattr_static`, `__getattribute__`, `__getstate__`, `__reduce_ex__`), `exec`, `eval`,
+  `sys.modules`, unpickling (`pickle`, `joblib`, `pd.read_pickle`, `yaml.unsafe_load`), a copy
+  with changes (`copy.replace`, `__replace__`, `attrs.evolve`, pydantic's `model_copy`), or a
+  frame accessor the project registers; through `self`, only uses in the class, a class it derives
+  from or one deriving from it count;
+- the field changed through what it hands out (`m.frame.groupby("k").obj`, `g.obj` after
+  `g = m.frame.groupby("k")`, `m.frame._df`), or given a callable that may change it
+  (`m.frame.where(lambda d: d.insert(..))`, `m.frame.where(add)` for a function `add` of the module
+  that changes its parameter); a metaclass's `__instancecheck__` or `__subclasscheck__`, which
+  `isinstance` hands the field;
+- the field handed to a function of the project that reaches the parameter other than by plain
+  edits (another name, a container, a loop, a nested function or lambda, what it hands out,
+  `*args` or `**kwargs`), or that has a decorator other than `staticmethod`, `classmethod`,
+  `abstractmethod`, `override` and `property`; what the field hands out bound to a name and
+  selected or styled again (`h = g[["v"]]`, `t = s.format(..)`) is followed like `g`;
+- a class whose own code may change its fields: a decorator other than the standard library's
+  `@dataclass` (one the project defines, rebinds or patches counts as other), class
+  keywords, a dunder method other than plain ones (`__setattr__`, `__post_init__`), a property
+  setter, a function bound in its body, a method that runs a constructor
+  (`super().__init__(..)`), more than one base class, a base class the checker cannot read, an
+  attribute set on the class from outside (`MemberFrame.tag = ..`), or a class deriving from it
+  made inside a function, by `type(..)` or with `MethodType`;
+- the stored frame kept elsewhere too: given for two fields of one constructor call, or, where
+  `__init__` copies a parameter to the field, that parameter also bound to a local, kept in
+  another attribute or a container, or handed to a call there (`frame.pipe(..)` included);
+- a field read through a parameter of a function with a decorator other than `staticmethod`,
+  `classmethod`, `property` and its `setter`/`getter`/`deleter`, `cached_property`, `cache`,
+  `lru_cache`, `wraps`, `overload`, `override`, `final` or `abstractmethod` (`@validate_call` or
+  `@app.post(..)` may build or swap what it is given), through a parameter annotated with a
+  `Protocol`, which any class with the field matches, or through `self.<attr>` when the project
+  sets `<attr>` other than once in `__init__` (another method, `setattr`, or a second assignment);
+- the class named in a field annotation of a class a library may build from data: one with a
+  base class (a pydantic model, say), or any class in a module that imports pydantic, dacite,
+  cattrs, msgspec, mashumaro, dataclasses_json or a similar library;
+- a default for the field, in the class body or as the constructor's parameter's default;
+- a store into an object annotated as `object`, a `TypeVar` or a `Protocol`, which may be the
+  field's class;
+- the class constructed under a name the checker cannot follow to it (`Members = MemberFrame` in
+  another module), or by a star import;
+- the class referred to other than by calling it: `partial(Members, ...)`, kept in a list, dict
+  or class attribute (`model = MemberFrame`), bound to a name inside a function, given as a
+  default, picked by `:=`, `if`/`else` or `or`, reached through `__mro__` or another dunder, a
+  `type[MemberFrame]` parameter, a `TypeVar` bound to it, its name as a string (`getattr(model,
+  "MemberFrame")`, `pydoc.locate(..)`), or an attribute of what the checker cannot follow
+  (`sys.modules[..].MemberFrame`);
+- a stored value the checker cannot pin to one binding (a parameter of a lambda, a name an
+  `except` or `case` also binds, a local also used another way, one a nested function or lambda
+  refers to, or one handed to a function that changes an item of its `*args` or `**kwargs`, or to
+  a method a subclass overrides to change it), or positions past a field the
+  generated constructor leaves out (`field(init=False)`, `InitVar`, `KW_ONLY`, `kw_only=True`);
+- a check of one file or of a folder below the project root, or a project whose notebooks or
+  modules cannot be read (a module not in UTF-8), which holds Python the checker does not read
+  (`.pyw`, `.pyx`, `.pxd`, `.ipy`, a script without an extension that starts `#!..python`, or a
+  Quarto or R Markdown document with a Python chunk), or which excludes a folder holding code (a configured
+  exclude, or one named like an environment, such as `venv` or `node_modules`, inside a
+  package), where stores elsewhere are unseen.
+
+With a schema, a column
+the schema does not name is then accepted and a near miss is the warning `likely-column-typo`; in a
+project whose SQL the checker follows, the first undeclared column read is `unverifiable-column`,
+naming the store it could not follow. Without a schema, nothing on the field is checked.
 
 The field may be annotated in the class body, as a property's return type, or through `__init__`
 (`self.frame = frame`, with `frame` an annotated parameter). The object must be a parameter annotated
 with the class, a local built by calling it, or an attribute of `self` holding one; an object returned
-by a function is not followed. Any code holding the object may have added columns to its frame, so a
-column the schema does not name is accepted; only a near miss is reported, as the warning
-`likely-column-typo`.
+by a function is not followed.
 
 A read of a column on a frame known only by name ahead of the only statement that gives the frame that column
 (`df["blend"] = df["prior"] * 2` and then `df["prior"] = ...`) raises the warning
@@ -306,6 +400,65 @@ A function that returns a chain of literal edits of its first parameter (`return
 `frame.with_columns(p_final=…)`, `frame.drop(columns=[…])`) gives its caller `frame`'s columns with
 those edits applied, whatever the return annotation says; a helper whose result cannot be derived
 leaves the caller's frame unresolved (reported once, as a warning, when a column is read from it).
+
+A frame's columns are also unknown from the statement that may change them other than by an edit
+naming the frame: through an object it hands out that refers back to it (`df.groupby("k").obj`,
+`df.style.data`, `g.obj` after `g = df.groupby("k")`), a private attribute (`df._mgr`), a
+callable given to it that may change what it is given (`df.where(lambda d: d.insert(..))`,
+`df[lambda d: d.pop("k")]`, `df.where(add)` for a function `add` that changes its parameter,
+`f(df)` after `f = lambda d: d.insert(..)`, `df.pipe(g)` for any `g` but a lambda that only
+reads), or a call of a helper that reaches its parameter other than by plain edits: through
+another name, a container, a loop, a nested function or lambda, or what the parameter hands out.
+A helper with a decorator other than `staticmethod`, `classmethod`, `abstractmethod` and
+`override` may change the frame it is given in ways its body does not show (`cache` and
+`lru_cache` take no frame). The same holds for a frame handed to any function, method or class
+of the project at any position or keyword that changes, keeps or hands on that parameter
+(`tag(1, df)`, `inner(x=df)`, `T.tag(df)`, `o.tag(df)`, `h.tag(df)` for a module `h` imported
+with `from app import h`, `T(df)` for a class that keeps it, `def tag(*frames)`), or that gets the
+frame in a container (`tag(*[df])`, `bump((df, 1))` for a `bump` that loops over what it is given),
+from a comprehension (`[tag(d) for d in [df]]`) or together with a callable of the project that
+may change it (`map(tag, [df])`, `Thread(target=tag, args=(df,))`, `partial(tag, df)`). A callee is
+found through relative and dotted imports (`from . import helpers`, `app.helpers.tag`), imports inside
+a function, every branch of a `try`/`except ImportError` import, a call through the class
+(`B.run(B(), df)`), and, when nothing else names it, any function or method of the project of that
+name; a class attribute or module name bound to a lambda or another function (`tag =
+staticmethod(lambda d: ..)`, `tag = _tag`, `tag = wrap(tag)`) may change anything it is given. A
+function outside the project is taken not to change what it is given. A name bound to a call that
+may give the frame back as itself (`e = ident(df)` for `def ident(x): return x`, a method or imported
+function that returns its parameter, a lambda `lambda d: d`, `typing.cast(T, df)`,
+`df.pandera.add_schema(S)` or `S.validate(df, inplace=True)`) is the same frame, so an edit through it
+leaves `df`'s columns unknown, as does an edit of the call itself (`ident(df)["c"] = ..`); so do the
+other spellings of another name for the frame (`e: T = df`, `e = f = df`, `(e := df)`, `e, n = df, 1`,
+`e = df if c else other`). A frame stored on an object or in a container (`box.d = df`, `self.df =
+df`, `xs["a"] = df`, `SimpleNamespace(d=df)`) is unknown after a statement that uses that object or
+may run code of the project (a call, a property, `with`, an operator), unless the container is one the
+function made itself and is only looped over, measured or added to. A frame handed to a setter or
+operator of the project that may change what it is given (`k.p = df` with a `__setattr__`, a
+descriptor's `__set__` or a property setter; `k += df`; `K()[df]`), a frame method given `**kwargs`
+(`df.rename(**kw)`, which may be in place) and a call of the frame's own dunders (`df.__init__(..)`)
+leave its columns unknown too. So do code the function defines itself that mentions the frame (a
+nested function once called, a decorated one or a class body at once, a lambda kept in a list
+that is looped over); a call of something the checker cannot place, which may be any code of the
+project (a local or global name that is neither imported nor a builtin, `self.fn(df)` or `h.fn(df)`
+for an attribute that is no method, `make()(df)`, `HOOKS[0](df)`, `tag.__call__(df)`); another
+spelling of a changing method (`getattr(df, "insert")(..)`, `type(df).__setitem__(df, ..)`,
+`pd.DataFrame.insert(df, ..)`, `df.insert(*args)`, an in-place method inside a comprehension or
+another call); a name that may hold the frame (`[e, n] = df, 1`, `*r, e = 1, 2, df`, `[df][0]`,
+`next(iter([df]))`, `for e in reversed([df])`, `with nullcontext(df) as e`, `match df: case e:`,
+`locals()["e"]`); a call result that may be the frame and is kept other than under a plain name
+(`pick(df).insert(..)`, `tag(pick(df))`, `box.d = pick(df)`); a frame put where other code reaches
+it (a `global` name, `q.put(df)`, `heapq.heappush(h, df)`, a context variable); and a frame in a
+container or `*args` handed to a helper that edits anything in place or hands part of a parameter
+on. A tuple key (`df["A", "1"]`) is one label, of columns that may be a
+MultiIndex, so it selects no list of columns and its result is not followed as a frame. A name bound to a grouping or styler (`g =
+df.groupby("k")[["v"]]`, `h = g[["v"]]`, `t = df.style.format(..)`) is not a frame, so
+`g.ngroups` is not read as a column, and a change through it reaches the frame; once such a
+name is stored on another object (`box.g = g`), any later call that may run other code leaves
+the frame's columns unknown. `df.reset_index(inplace=True)` adds the index as columns the checker
+does not know, so the frame's columns are unknown from there unless `drop=True`.
+
+`df.pandera` is not read as a column: pandera registers the accessor once anything in the
+process imports it, which another module or a dependency may have done.
 
 Two coverage notes. The summary counts a frame where it is created; frames derived from a tracked
 one that the checker later stopped following are reported beside it (`3 derived frames lost their
@@ -910,6 +1063,17 @@ src/train.py
     30:1   df               passed to `clean()`
 ```
 
+For a load whose SQL could not be followed to its text, `explain` says where the trace stopped,
+under `why columns are unknown:`. A load through a repository the checker cannot read is listed
+here though it is no `<module>.<load function>(...)` call:
+
+```
+src/load.py
+  12:10  pd.read_sql      COUNTED, untracked -- no static column info
+  why columns are unknown:
+    12:5   df               SQL not followed: `query` is a parameter, or is bound by a loop, `with`, `:=` or unpacking (src/load.py:12)
+```
+
 Only a frame assigned at the top level of its function or module is scanned, and the
 scan reads that one scope: a use inside a nested function, class, lambda or generator
 expression is reported as a single unclassified use ("also mentioned inside a nested
@@ -918,7 +1082,8 @@ comprehension runs where it is written, so its uses are followed like the rest o
 marked `(conditional)`.
 
 `--output-format=json` nests the same information under `coverage.files[].calls[]`
-(and `coverage.files[].tracking_ended[]`, `coverage.files[].columns_used[]`), each entry
+(and `coverage.files[].tracking_ended[]`, `coverage.files[].columns_used[]`,
+`coverage.files[].untracked_reasons[]`), each entry
 carrying `counted`/`typed`/`schema` booleans and strings instead of prose:
 
 ```shell
@@ -1381,12 +1546,16 @@ the file is left unresolved, since the checker can't know which assignment was i
 effect at the call site) and through a `.sql` file
 (`Path("query.sql").read_text()`, project-root-relative only), and through a query accessor:
 `query.inference`, where `query` is imported from a module whose folder holds `inference.sql`.
+More generally, the query is followed through the project code that reads it: constants, loader
+functions, folder scans, query objects, enums and jinja templates, across imports, functions and
+object fields (see [`docs/api/cli.md`](api/cli.md#sql-and-warehouse-column-inference)).
 That also works when the reference is handed to a call already known to return a frame, such as
 an injected repository's `repo.get(query.inference)` declared `-> pd.DataFrame`, and to a method of
 a class the checker cannot read (see
 [`docs/api/cli.md`](api/cli.md#sql-and-warehouse-column-inference)); template
 placeholders (`{{ x }}`, `{% ... %}`, `${x}`, `{x}`, `%(x)s`) are neutralised before parsing, and a
-`SELECT` list that depends on one is left unresolved. SQLAlchemy's `text(...)`
+`SELECT` list that depends on one, or a template whose rendering may change its columns (a tag in
+the list, a placeholder in a comment, `{% extends %}`), is left unresolved. SQLAlchemy's `text(...)`
 and Core `select(Model.col1, Model.col2, ...)` (against a declarative model's columns)
 are both recognized too, as are several connector-specific shapes — see
 [`docs/api/cli.md`](api/cli.md#sql-and-warehouse-column-inference) for the full list.
@@ -1394,7 +1563,8 @@ are both recognized too, as are several connector-specific shapes — see
 An f-string or otherwise dynamically-built query is deliberately left unresolved — the
 checker has no taint analysis to tell a safe interpolation from a real SQL-injection
 risk, so it falls through to `untracked-dataframe` rather than guessing (or warning
-about something it can't actually verify).
+about something it can't actually verify). The warning says where the trace stopped:
+`` `query` is a parameter, or is bound by a loop, `with`, `:=` or unpacking (app/load.py:12) ``.
 
 Set the target engine's identifier case-folding behavior via `sql_dialect` in
 `pyproject.toml` — e.g. Snowflake genuinely upper-cases unquoted identifiers, so
@@ -1423,6 +1593,11 @@ base model, or passed to `DataFrameSchema`) rules out columns the schema doesn't
 one is then an `unknown-column` error. Otherwise the frame may hold other columns, so reading one is
 allowed, and a near miss of a declared name raises the warning `likely-column-typo`. A field's
 `alias=` is its column's name, and with `regex=True` any column the pattern matches is declared.
+
+When `df`'s columns are known (from a query's `SELECT` list, say), `Members.validate(df)` keeps
+them: the result has `df`'s columns, or with `strict="filter"` only those the model declares, and
+the model's declared columns, which `add_missing_columns` may add. With `strict=True`, a column of
+`df` the model does not declare is `extra-column`, as pandera rejects the frame.
 
 `suggest` counts a validation as reading the schema's
 columns; its suggestion is `review`, since a `strict=True` schema would no longer see the extra

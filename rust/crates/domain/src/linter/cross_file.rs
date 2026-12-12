@@ -103,14 +103,12 @@ impl Linter {
                 // resolve_module_file also tries an explicitly allowlisted external
                 // package's site-packages location (see collect_external_package_files),
                 // not just project_root/project_root/src.
-                resolve_module_file_with_root(
+                index.resolve_module(
                     &*self.fs,
                     module_name,
                     project_root,
                     importer.as_deref(),
                     &own_root,
-                    &index.package_roots,
-                    &index.files,
                 )
             };
             let Some(resolved_str) = resolved else {
@@ -207,13 +205,7 @@ impl Linter {
                 (!methods.is_empty()).then(|| (class.to_string(), methods))
             })
             .collect();
-        self.method_agreement = index
-            .method_agreement
-            .iter()
-            .map(|(method, (contract, origin))| {
-                (method.clone(), (contract.clone(), origin.clone()))
-            })
-            .collect();
+        self.method_agreement = index.method_agreement.clone();
         // Pre-seed cross-file confirmation for pending pass-through reversals (see
         // `pending_passthrough_reversals`'s doc comment) BEFORE this file's own
         // statement walk runs, so the existing end-of-walk resolution loop in
@@ -364,16 +356,16 @@ impl Linter {
         if dotted.starts_with("typedframes") {
             return ControlFlow::Break(());
         }
-        let Some(resolved_path) = resolve_module_file_with_root(
-            &*self.fs,
-            dotted,
-            project_root,
-            importer.as_deref(),
-            own_root,
-            &index.package_roots,
-            &index.files,
-        )
-        .map(PathBuf::from) else {
+        let Some(resolved_path) = index
+            .resolve_module(
+                &*self.fs,
+                dotted,
+                project_root,
+                importer.as_deref(),
+                own_root,
+            )
+            .map(PathBuf::from)
+        else {
             return ControlFlow::Break(());
         };
         let Some(resolved_str) = resolved_path.to_str() else {

@@ -162,9 +162,49 @@ pub struct Linter {
     // `.sql` files read for a SQL reference (see `sql_file_reference_text`), against
     // `MAX_SQL_FILE_READS_PER_FILE`.
     pub(super) sql_reference_reads: std::cell::Cell<u32>,
+    // Each `.sql` file read so far, by its canonical path: a file read again costs nothing
+    // against the limit.
+    pub(super) sql_file_texts: std::cell::RefCell<HashMap<PathBuf, Option<String>>>,
+    // What frames hand out and the callables they may be handed to.
+    pub(super) indirect: super::indirect_state::IndirectState,
+    pub(super) escapes: super::escaped_frames::Escapes,
     // Each name a `from module import name` brings in: the module's file and the imported
     // name, so `name.attr` can be looked for as `attr.sql` beside it.
     pub(super) imported_module_files: HashMap<String, (String, String)>,
+    // This file's SQL sources, and its path as the index keys it, for following them.
+    pub(crate) sql_exports: crate::sql_sources::SqlExports,
+    pub(super) sql_module: String,
+    // The checked function's locals bound only by plain assignments, to their values; `None`
+    // for any other local, which hides a module name of the same name.
+    pub(super) sql_locals: HashMap<String, Option<Vec<Expr>>>,
+    // This file's parameters, constructor fields and attributes annotated as frames.
+    pub(crate) frame_params: frame_params::FrameParams,
+    pub(super) frame_attributes: frame_params::FrameAttributes,
+    pub(crate) frame_constructors: frame_params::FrameConstructors,
+    // Attributes this file uses in ways that may change the frame they hold (see
+    // `sql_sources::Stores::unsafe_uses`).
+    pub(crate) unsafe_uses: std::collections::BTreeMap<String, usize>,
+    // What each function, method and constructor of this file does to the frames it is given.
+    pub(crate) param_effects: HashMap<String, crate::sql_sources::ParamEffects>,
+    // Where this file stores into object fields (see `sql_sources::field_stores`).
+    pub(crate) field_stores: Vec<crate::sql_sources::FieldStore>,
+    // The three above are this file's index entry's, not worked out again.
+    pub(super) stores_indexed: bool,
+    // (class as this file names it, field) -> what its stores give, once worked out.
+    pub(super) stored_fields: std::cell::RefCell<HashMap<(String, String), field_stores::Stored>>,
+    // Schema of a frame held in a field -> the store into the field that could not be traced.
+    pub(super) trace_breaks: HashMap<String, String>,
+    // Set while a trace is run again to say where it stops; what it noted (see `trace_breaks`).
+    pub(super) recording_breaks: std::cell::Cell<bool>,
+    pub(super) sql_break: std::cell::RefCell<Option<String>>,
+    // How deep the trace under way is, and how many steps it has taken: a trace taking too
+    // many is given up.
+    pub(super) sql_depth: std::cell::Cell<usize>,
+    pub(super) sql_steps: std::cell::Cell<usize>,
+    // Lines of loads whose frame has exactly the columns inferred for it.
+    pub(super) exact_loads: std::collections::HashSet<usize>,
+    // Line of a load whose SQL could not be followed -> where it stopped.
+    pub(super) load_breaks: HashMap<usize, String>,
     // The frame each unresolved schema leg descends from, and the frames already reported
     // as unverifiable: one `unverifiable-column` per frame, not one per use.
     pub(super) unresolved_root: HashMap<String, String>,
@@ -223,7 +263,7 @@ pub struct Linter {
     // Class -> methods a class of another file overrides on it (see `ProjectIndex::overridden`).
     pub(super) overridden_elsewhere: HashMap<String, std::collections::HashSet<String>>,
     // Requirement every implementor in the project agrees on, by method name.
-    pub(super) method_agreement: HashMap<String, (call_contracts::FuncContract, String)>,
+    pub(super) method_agreement: crate::index::MethodAgreement,
     pub(super) method_contract_memo: std::cell::RefCell<HashMap<FnKey, Option<FnKey>>>,
     // Undefined members of string enums, found before folding replaced the defined ones.
     pub(super) missing_enum_members: Vec<static_eval::MissingMember>,
@@ -312,6 +352,8 @@ pub struct Linter {
     // Schemas that allow columns they do not name. Their frames are `unresolved_schemas`, so
     // nothing derived from one is checked as if its columns were all known.
     pub(crate) open_columns: HashMap<String, ast_extract::OpenColumns>,
+    // pandera schemas with `strict="filter"`, open or not.
+    pub(crate) filter_schemas: std::collections::HashSet<String>,
     // The open schemas whose frames this file reads columns off.
     pub(super) read_open_schemas: std::cell::RefCell<std::collections::BTreeSet<String>>,
     // Inferred schema -> the dtypes its source or derivation made certain.

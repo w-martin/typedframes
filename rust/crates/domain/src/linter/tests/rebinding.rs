@@ -103,6 +103,22 @@ fn test_should_untrack_a_name_reassigned_to_a_series() {
 }
 
 #[test]
+fn test_should_take_a_tuple_or_constant_key_as_one_column_not_a_frame() {
+    for body in [
+        "s = df[\"a\", \"1\"]\nprint(s.name)\n",
+        "s = df[(\"a\", \"1\")]\nprint(s.name)\n",
+        "s = df[0]\nprint(s.name)\n",
+    ] {
+        let (_, errors) = lint_for_leg_tests(body);
+
+        assert!(
+            !errors.iter().any(|e| e.message.contains("'name'")),
+            "{body}: {errors:?}"
+        );
+    }
+}
+
+#[test]
 fn test_should_untrack_a_name_reassigned_to_a_scalar_result() {
     // arrange / act
     let (_, errors) = lint_for_leg_tests("df = df.sum()\nprint(df[\"zzz\"])\n");

@@ -11,6 +11,9 @@ impl Linter {
     // file of its folder as an attribute (`query = Queries()`, then `query.inference`).
     // Placeholders of a template are neutralised (see `sql::neutralise_template`).
     pub(super) fn sql_file_reference_text(&self, expr: &Expr) -> Option<String> {
+        if let Some(path) = self.traced_sql_file(expr) {
+            return Some(sql::neutralise_template(&self.read_sql_once(&path)?));
+        }
         let text = match expr {
             Expr::Attribute(attr) => self.sql_accessor_text(attr),
             _ => ast_extract::extract_string_literal(expr)
@@ -38,7 +41,10 @@ impl Linter {
             .find_map(|path| self.read_sql_once(path))
     }
 
-    fn read_sql_once(&self, path: &Path) -> Option<String> {
+    pub(super) fn read_sql_once(&self, path: &Path) -> Option<String> {
+        if self.is_rebound(&format!("file:{}", path.display())) {
+            return None;
+        }
         let mut used = self.sql_reference_reads.get();
         let text = self.read_sql_file(path, &mut used);
         self.sql_reference_reads.set(used);
@@ -104,6 +110,7 @@ impl Linter {
     // gives the columns that SQL selects. Returns whether the assignment was handled.
     pub(super) fn assign_sql_reference_load(
         &mut self,
+        errors: &mut Vec<LintError>,
         assign: &ast::StmtAssign,
         (line, col): (usize, usize),
         call: &ast::ExprCall,
@@ -113,7 +120,7 @@ impl Linter {
             return false;
         }
         let Some(columns) = self.sql_argument_columns(call, 0) else {
-            return false;
+            return self.assign_untraced_load(errors, assign, (line, col), call, certain);
         };
         if certain {
             self.dataframes_total += 1;
@@ -128,7 +135,7 @@ impl Linter {
             return false;
         };
         // A name bound twice may be used as a frame only once it holds something else.
-        let certain = uses.as_frame && uses.bindings == 1;
+        let certain = (uses.as_frame || self.handed_to_frame(uses)) && uses.bindings == 1;
         self.dataframes_total += 1;
         self.register_load_columns(assign, line, col, columns);
         if let Some((schema, _)) = self.variables.get(target).cloned() {
@@ -151,7 +158,9 @@ impl Linter {
         else {
             return false;
         };
-        !method.attr.starts_with("execute") && !self.is_project_instance(&method.value)
+        !method.attr.starts_with("execute")
+            && !SQL_LOAD_FUNCTIONS.contains(&method.attr.as_str())
+            && !self.is_project_instance(&method.value)
     }
 
     fn is_project_instance(&self, receiver: &Expr) -> bool {
@@ -181,7 +190,7 @@ impl Linter {
     fn uses_as_frame(&self, name: &str, columns: &[String]) -> Option<&call_sites::ResultUse> {
         let is_column = |used: &String| columns.iter().any(|c| c.eq_ignore_ascii_case(used));
         let uses = self.result_uses.get(&self.current_function)?.get(name)?;
-        let fits = (uses.as_frame || uses.keys.iter().any(is_column))
+        let fits = (uses.as_frame || uses.keys.iter().any(is_column) || self.handed_to_frame(uses))
             && uses.unframelike.iter().all(is_column);
         fits.then_some(uses)
     }

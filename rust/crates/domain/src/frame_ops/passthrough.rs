@@ -193,8 +193,12 @@ impl PassthroughScan<'_> {
             _ => match inplace_literal(call) {
                 Some(false) => None,
                 Some(true)
-                    if ROW_PASSTHROUGH_METHODS.contains(&method)
-                        || SCHEMA_PRESERVING_METHODS.contains(&method) =>
+                    if (ROW_PASSTHROUGH_METHODS.contains(&method)
+                        || SCHEMA_PRESERVING_METHODS.contains(&method))
+                        && (method != "reset_index"
+                            || keyword(call, "drop").is_some_and(
+                                |k| matches!(k.value, Expr::BooleanLiteral(ref b) if b.value),
+                            )) =>
                 {
                     None
                 }

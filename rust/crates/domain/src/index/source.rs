@@ -55,29 +55,26 @@ pub(crate) fn index_source(
         class_helper_summaries(std::mem::take(&mut linter.helper_summaries));
     let local_contracts = std::mem::take(&mut linter.local_contracts);
     let (contracts, contract_forwards) = indexed_contracts(&linter, local_contracts);
-    let mut protocol_classes: Vec<String> = linter.protocol_classes.iter().cloned().collect();
-    protocol_classes.sort();
+    let protocol_classes = sorted(linter.protocol_classes.iter().cloned());
     let class_method_names = sorted_class_method_names(linter.class_method_names);
-    let schemas = linter.schemas;
-    let schema_locations = linter.schema_locations;
-    let exact_schemas = linter.exact_schemas;
-    let schema_dtypes = linter.declared_dtypes;
-    let annotation_aliases = linter.annotation_aliases;
-    let unrequired_columns = linter.unrequired_columns;
-    let open_columns = linter.open_columns;
-    let frame_fields = linter.frame_fields;
-    let written_columns = linter.written_columns;
     Some((
         IndexEntry {
-            schemas,
-            schema_locations,
-            exact_schemas,
-            schema_dtypes,
-            annotation_aliases,
-            unrequired_columns,
-            open_columns,
-            frame_fields,
-            written_columns,
+            schemas: linter.schemas,
+            schema_locations: linter.schema_locations,
+            exact_schemas: linter.exact_schemas,
+            schema_dtypes: linter.declared_dtypes,
+            annotation_aliases: linter.annotation_aliases,
+            unrequired_columns: linter.unrequired_columns,
+            open_columns: indexed_open_columns(linter.open_columns, linter.filter_schemas),
+            frame_fields: linter.frame_fields,
+            written_columns: linter.written_columns,
+            sql_exports: linter.sql_exports,
+            frame_params: linter.frame_params,
+            frame_constructors: linter.frame_constructors,
+            field_stores: linter.field_stores,
+            param_effects: linter.param_effects,
+            unsafe_uses: linter.unsafe_uses,
+            source_hash: super::source_hash(source),
             functions,
             exports,
             imports,
@@ -161,6 +158,23 @@ fn read_as_written(
         foreign_writes,
         folds: Some(folds),
     }
+}
+
+// The open columns of `open`, and of the filtering schemas, which are not open.
+fn indexed_open_columns(
+    mut open: HashMap<String, ast_extract::OpenColumns>,
+    filter: std::collections::HashSet<String>,
+) -> HashMap<String, ast_extract::OpenColumns> {
+    for schema in filter {
+        open.entry(schema).or_default().filter = true;
+    }
+    open
+}
+
+fn sorted(names: impl Iterator<Item = String>) -> Vec<String> {
+    let mut names: Vec<String> = names.collect();
+    names.sort();
+    names
 }
 
 // Each class's method names, sorted, so the index is the same from run to run.

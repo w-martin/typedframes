@@ -1,5 +1,7 @@
 use super::dtypes::keyword_value;
-use super::{extract_dict_literal_keys, extract_string_literal, is_regex, is_strict, OpenColumns};
+use super::{
+    extract_dict_literal_keys, extract_string_literal, is_filter, is_regex, is_strict, OpenColumns,
+};
 use ruff_python_ast::{self as ast, Expr, Stmt};
 
 // The columns a pandera `DataFrameSchema({"a": Column(...), ...})` declares: the string keys
@@ -15,6 +17,7 @@ fn dataframe_schema_open_columns(expr: &Expr) -> OpenColumns {
     let mut open = OpenColumns::default();
     if let Expr::Call(call) = expr {
         open.any = !keyword_value(call, "strict").is_some_and(is_strict);
+        open.filter = keyword_value(call, "strict").is_some_and(is_filter);
     }
     for item in column_mapping(expr).iter().flat_map(|dict| &dict.items) {
         if let (Some(key), Expr::Call(column)) = (&item.key, &item.value) {

@@ -62,10 +62,8 @@ impl<'a> Visitor<'a> for Created {
                 self.expr_call(call);
             }
             Expr::Subscript(sub) if sub.ctx == ast::ExprContext::Store => {
-                self.0.extend(
-                    crate::ast_extract::extract_string_list_or_single(&sub.slice)
-                        .unwrap_or_default(),
-                );
+                self.0
+                    .extend(crate::ast_extract::subscript_columns(&sub.slice).unwrap_or_default());
             }
             _ => {}
         }
@@ -128,9 +126,7 @@ pub(crate) fn scan_expr_for_contract(
         Expr::Subscript(subscript) => {
             if let Expr::Name(base) = &*subscript.value {
                 if tainted.contains(base.id.as_str()) {
-                    if let Some(cols) =
-                        crate::ast_extract::extract_string_list_or_single(&subscript.slice)
-                    {
+                    if let Some(cols) = crate::ast_extract::subscript_columns(&subscript.slice) {
                         direct.extend(cols);
                     }
                 }

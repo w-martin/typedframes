@@ -138,6 +138,11 @@ impl Linter {
         if let Some(s) = ast_extract::extract_string_literal(expr) {
             return Some(s.to_string());
         }
+        if let Some(path) = self.traced_sql_file(expr) {
+            return self
+                .read_sql_file(&path, reads_used)
+                .map(|text| sql::neutralise_template(&text));
+        }
         if let Expr::Call(call) = expr {
             return self.resolve_file_read_call(call, current_file, reads_used);
         }
@@ -253,10 +258,6 @@ impl Linter {
         }
         self.read_external_file.set(true);
         let root = self.project_root.as_ref()?;
-        if *reads_used >= MAX_SQL_FILE_READS_PER_FILE {
-            return None;
-        }
-
         let candidate = if path.is_absolute() {
             path.to_path_buf()
         } else {
@@ -267,6 +268,12 @@ impl Linter {
         if !canonical_target.starts_with(&canonical_root) {
             return None;
         }
+        if let Some(text) = self.sql_file_texts.borrow().get(&canonical_target) {
+            return text.clone();
+        }
+        if *reads_used >= MAX_SQL_FILE_READS_PER_FILE {
+            return None;
+        }
 
         let metadata = self.fs.metadata(&canonical_target).ok()?;
         if !metadata.is_file || metadata.len > MAX_SQL_FILE_BYTES {
@@ -274,7 +281,11 @@ impl Linter {
         }
 
         *reads_used += 1;
-        self.fs.read_to_string(&canonical_target).ok()
+        let text = self.fs.read_to_string(&canonical_target).ok();
+        self.sql_file_texts
+            .borrow_mut()
+            .insert(canonical_target, text.clone());
+        text
     }
 
     // Build `string_var_candidates`: names bound to a plain string literal (or a

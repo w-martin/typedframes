@@ -431,7 +431,7 @@ pub(crate) fn is_column_selection_of(stmt: &Stmt, var: &str) -> bool {
         Expr::Subscript(subscript) => {
             is_var(&subscript.value)
                 && matches!(&*subscript.slice, Expr::List(_))
-                && crate::ast_extract::extract_string_list(&subscript.slice).is_some()
+                && crate::ast_extract::subscript_column_list(&subscript.slice).is_some()
         }
         Expr::Call(call) => {
             matches!(&*call.func, Expr::Attribute(a) if a.attr.as_str() == "select" && is_var(&a.value))

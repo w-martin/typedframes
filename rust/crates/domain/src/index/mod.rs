@@ -30,6 +30,7 @@ mod cache;
 mod call_sites;
 mod discover;
 mod feast_eval;
+mod field_stores;
 mod governed;
 mod helper_resolver;
 mod module_exports;
@@ -52,6 +53,10 @@ pub(crate) use source::*;
 pub(crate) use transitive::*;
 
 // Return-type and parameter-contract information extracted from a function definition.
+// Shared by every file checked against the index, rather than copied into each.
+pub(crate) type MethodAgreement =
+    std::sync::Arc<HashMap<String, (crate::call_contracts::FuncContract, String)>>;
+
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct IndexFunction {
     pub(crate) returns_schema: String, // BaseSchema subclass name, e.g. "OrderSchema"; empty if none
@@ -132,7 +137,7 @@ impl CallSites {
 }
 
 // Symbol table for a single `.py` file, stored inside ProjectIndex.
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 pub(crate) struct IndexEntry {
     pub(crate) schemas: HashMap<String, Vec<String>>, // schema name -> column list
     // Named schema name -> (file it's defined in, definition line) -- see Linter's
@@ -157,6 +162,27 @@ pub(crate) struct IndexEntry {
     // The columns this file writes by name, on any frame.
     #[serde(default)]
     pub(crate) written_columns: std::collections::BTreeSet<String>,
+    // This file's `Linter::frame_params`.
+    #[serde(default)]
+    pub(crate) frame_params: crate::linter::FrameParams,
+    // This file's `Linter::frame_constructors`.
+    #[serde(default)]
+    pub(crate) frame_constructors: crate::linter::FrameConstructors,
+    // This file's `Linter::field_stores`, kept only where they may reach a frame field.
+    #[serde(default)]
+    pub(crate) field_stores: Vec<crate::sql_sources::FieldStore>,
+    // This file's `Linter::unsafe_uses`, of frame fields' names alone once the index is built.
+    #[serde(default)]
+    pub(crate) unsafe_uses: std::collections::BTreeMap<String, usize>,
+    // This file's `Linter::param_effects`.
+    #[serde(default)]
+    pub(crate) param_effects: HashMap<String, crate::sql_sources::ParamEffects>,
+    // `source_hash` of the text this entry was read from.
+    #[serde(default)]
+    pub(crate) source_hash: u64,
+    // This file's `Linter::sql_exports`.
+    #[serde(default)]
+    pub(crate) sql_exports: crate::sql_sources::SqlExports,
     // This file's `Linter::declared_dtypes`.
     #[serde(default)]
     pub(crate) schema_dtypes: HashMap<String, ast_extract::DeclaredTable>,
@@ -231,6 +257,12 @@ pub(crate) struct IndexEntry {
     pub(crate) call_sites: CallSites,
 }
 
+pub(crate) type FoundClasses = HashMap<(String, String, u8), Option<(String, String)>>;
+
+/// `(file, class, field)` -> what the field holds, worked out by the first file to ask.
+pub(crate) type StoredFields =
+    HashMap<(String, String, String), std::sync::Arc<std::sync::OnceLock<crate::linter::Stored>>>;
+
 // In-memory cross-file symbol index.
 // Serialised as MessagePack so it can be held in Python memory and passed to check_file
 // without any intermediate disk I/O.  The version field allows future format migrations.
@@ -264,6 +296,28 @@ pub struct ProjectIndex {
     // Every file's `written_columns`.
     #[serde(default)]
     pub(crate) all_written_columns: std::collections::BTreeSet<String>,
+    // Whether any file reads SQL from a file: if none does, there is nothing to trace.
+    #[serde(default)]
+    pub(crate) reads_sql_files: bool,
+    // Whether every file of the project, notebooks included, was indexed: only then is every
+    // store into a field known.
+    #[serde(default)]
+    pub(crate) covers_project: bool,
+    // Every file's `SqlExports::rebound`, together.
+    #[serde(default)]
+    pub(crate) all_rebound: std::collections::HashSet<String>,
+    // `(file, class, field)` -> what the field holds, filled in as files are checked.
+    #[serde(skip)]
+    pub(crate) stored_fields: std::sync::Mutex<StoredFields>,
+    // `(importing file, level, module)` -> the file a SQL trace's import resolves to.
+    #[serde(skip)]
+    pub(crate) resolved: std::sync::RwLock<HashMap<(String, u32, String), Option<String>>>,
+    // `(file, name, kind)` -> the class a field's store names, as `Linter::find_class` finds it.
+    #[serde(skip)]
+    pub(crate) found_classes: std::sync::RwLock<FoundClasses>,
+    // Every file's field stores by the class they name, grouped by the first file to ask.
+    #[serde(skip)]
+    pub(crate) store_groups: std::sync::OnceLock<crate::linter::StoreGroups>,
     // Every file's annotation aliases, less any name two files define differently.
     #[serde(default)]
     pub(crate) all_annotation_aliases: HashMap<String, crate::linter::AnnotatedFrame>,
@@ -335,7 +389,7 @@ pub struct ProjectIndex {
     // a description of where), for calls through a protocol-typed receiver. Only methods
     // with a requirement; empty unless the index covers the whole project.
     #[serde(default)]
-    pub(crate) method_agreement: HashMap<String, (crate::call_contracts::FuncContract, String)>,
+    pub(crate) method_agreement: MethodAgreement,
     // Class name -> (method, file) for each method a class of the project defines over one
     // it inherits from that class, matched by name.
     #[serde(default)]
@@ -344,6 +398,12 @@ pub struct ProjectIndex {
     // importer and per path to it. Never serialised.
     #[serde(skip)]
     pub(crate) exports_memo: ExportsMemo,
+    // `resolve_module_file` per (module, root), as every file's imports are resolved again.
+    #[serde(skip)]
+    pub(crate) resolve_memo: ResolveMemo,
+    // Each method name to the `(file, "Class.method")` keys of `param_effects` that define it.
+    #[serde(skip)]
+    pub(crate) method_owners: std::sync::OnceLock<HashMap<String, Vec<(String, String)>>>,
     #[serde(skip)]
     pub(crate) package_roots: crate::config::PackageRoots,
 }

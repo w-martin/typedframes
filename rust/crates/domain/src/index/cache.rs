@@ -43,6 +43,11 @@ impl std::hash::Hasher for Fnv {
     }
 }
 
+/// A file's text, hashed as the cache does, to tell whether an entry was read from it.
+pub(crate) fn source_hash(source: &str) -> u64 {
+    hash_of(source)
+}
+
 fn hash_of(value: impl std::hash::Hash) -> u64 {
     use std::hash::Hasher;
     let mut hasher = Fnv(0xcbf2_9ce4_8422_2325);

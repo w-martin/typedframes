@@ -88,15 +88,7 @@ pub(super) fn resolve_import(
         if name.is_empty() {
             return None;
         }
-        resolve_module_file_with_root(
-            fs,
-            name,
-            project_root,
-            importer,
-            own_root,
-            &index.package_roots,
-            &index.files,
-        )
+        index.resolve_module(fs, name, project_root, importer, own_root)
     } else {
         resolve_relative_module(importer?, level, name, &index.files)
     }

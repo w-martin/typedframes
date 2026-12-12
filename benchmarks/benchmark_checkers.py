@@ -268,7 +268,8 @@ def run_benchmark(
 
     # Check if tool is available
     try:
-        check_cmd = tool.cmd[:1] if tool.cmd[0] != "uv" else tool.cmd[:3]
+        # `--help`: bare `pyright` type-checks the working directory, which can outrun the timeout.
+        check_cmd = tool.cmd[:1] if tool.cmd[0] != "uv" else [*tool.cmd[:3], "--help"]
         if tool.cmd[0] == "npx":
             check_cmd = tool.cmd[:2]
         subprocess.run(check_cmd, capture_output=True, timeout=30, check=False)

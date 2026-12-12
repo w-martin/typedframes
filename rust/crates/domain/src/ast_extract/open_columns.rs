@@ -12,6 +12,9 @@ pub(crate) struct OpenColumns {
     /// The named columns, in any case.
     #[serde(default)]
     pub(crate) any_case: bool,
+    /// `strict="filter"`: validation drops the columns not declared. Not itself open.
+    #[serde(default)]
+    pub(crate) filter: bool,
 }
 
 impl OpenColumns {
@@ -22,6 +25,7 @@ impl OpenColumns {
     pub(crate) fn include(&mut self, other: &OpenColumns) {
         self.any |= other.any;
         self.any_case |= other.any_case;
+        self.filter |= other.filter;
         for pattern in &other.patterns {
             if !self.patterns.contains(pattern) {
                 self.patterns.push(pattern.clone());
@@ -73,8 +77,12 @@ pub(crate) fn is_strict(value: &Expr) -> bool {
     }
 }
 
+pub(crate) fn is_filter(value: &Expr) -> bool {
+    matches!(value, Expr::StringLiteral(s) if s.value.to_str() == "filter")
+}
+
 // A pandera model's own `class Config: strict = ...`.
-fn config_strict(class_def: &ast::StmtClassDef) -> Option<bool> {
+fn config_strict(class_def: &ast::StmtClassDef) -> Option<&Expr> {
     let config = class_def.body.iter().find_map(|stmt| match stmt {
         Stmt::ClassDef(c) if c.name.as_str() == "Config" => Some(c),
         _ => None,
@@ -85,7 +93,7 @@ fn config_strict(class_def: &ast::StmtClassDef) -> Option<bool> {
             Stmt::AnnAssign(a) => (&*a.target, a.value.as_deref()?),
             _ => return None,
         };
-        matches!(target, Expr::Name(n) if n.id.as_str() == "strict").then(|| is_strict(value))
+        matches!(target, Expr::Name(n) if n.id.as_str() == "strict").then_some(value)
     })
 }
 
@@ -104,7 +112,9 @@ pub(crate) fn class_open_columns(
         Expr::Attribute(a) => a.attr.as_str() == "DataFrameModel",
         _ => false,
     });
-    open.any = config_strict(class_def).map_or(open.any || is_model, |strict| !strict);
+    let strict = config_strict(class_def);
+    open.any = strict.map_or(open.any || is_model, |strict| !is_strict(strict));
+    open.filter = strict.map_or(open.filter, is_filter);
     for stmt in &class_def.body {
         let value = match stmt {
             Stmt::AnnAssign(a) => a.value.as_deref(),

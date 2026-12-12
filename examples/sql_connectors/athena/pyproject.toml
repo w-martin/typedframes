@@ -4,15 +4,15 @@ version = "0.1.0"
 description = "Runnable typedframes example: SQL column inference against AWS Athena"
 requires-python = ">=3.11"
 dependencies = [
-    "pyathena>=4.3.0",
-    "pandas>=3.1.1",
-    "boto3>=1.44.13",
+    "pyathena>=5.0.0",
+    "pandas>=3.1.2",
+    "boto3>=1.44.23",
 ]
 
 [dependency-groups]
 dev = [
     "typedframes[mypy]",
-    "moto[athena,s3]>=5.2.6",
+    "moto[athena,s3]>=5.2.7",
 ]
 
 [tool.uv.sources]

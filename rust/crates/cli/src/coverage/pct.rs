@@ -359,6 +359,15 @@ pub(super) fn files_in(sources: &Sources) -> BTreeSet<String> {
         sources.untyped_site_usage,
     ]
     .iter()
-    .flat_map(|sites| sites.iter().map(|site| text(site, "file").to_string()))
+    .flat_map(|sites| sites.iter())
+    .chain(untraced(sources.untyped_sites))
+    .map(|site| text(site, "file").to_string())
     .collect()
+}
+
+// The untyped sites whose SQL could not be followed, which say where it stopped.
+pub(super) fn untraced(untyped_sites: &[Value]) -> impl Iterator<Item = &Value> {
+    untyped_sites
+        .iter()
+        .filter(|site| !text(site, "reason").is_empty())
 }

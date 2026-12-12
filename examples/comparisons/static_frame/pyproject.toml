@@ -10,9 +10,9 @@ dependencies = [
 
 [dependency-groups]
 dev = [
-    "pandas>=3.1.1",
-    "typedframes[mypy]>=0.15.2",
-    "pandas-stubs>=3.1.0.261029",
+    "pandas>=3.1.2",
+    "typedframes[mypy]>=0.16.0",
+    "pandas-stubs>=3.1.2.261202",
 ]
 
 [tool.typedframes]

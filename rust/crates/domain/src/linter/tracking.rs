@@ -16,8 +16,18 @@ pub(super) fn receiver_classes(func: &ast::StmtFunctionDef) -> HashMap<String, S
         .chain(&parameters.kwonlyargs)
     {
         bindings.bind(parameter.parameter.name.as_str());
-        if let Some(Expr::Name(class)) = parameter.parameter.annotation.as_deref() {
-            annotated.insert(parameter.parameter.name.to_string(), class.id.to_string());
+        // `members: MemberFrame`, or `members: "MemberFrame"`.
+        let class = match parameter.parameter.annotation.as_deref() {
+            Some(Expr::Name(class)) => Some(class.id.to_string()),
+            Some(Expr::StringLiteral(s)) => {
+                let text = s.value.to_str();
+                let plain = text.chars().all(|c| c.is_alphanumeric() || c == '_');
+                (plain && !text.is_empty()).then(|| text.to_string())
+            }
+            _ => None,
+        };
+        if let Some(class) = class {
+            annotated.insert(parameter.parameter.name.to_string(), class);
         }
     }
     for rest in [&parameters.vararg, &parameters.kwarg]

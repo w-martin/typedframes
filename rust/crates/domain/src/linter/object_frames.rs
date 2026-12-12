@@ -5,6 +5,7 @@
 //! Any code holding the object may have changed its frame, so the schema says which columns to
 //! expect but never rules one out: a near miss is a warning, and nothing else is reported.
 
+use super::held_attributes::{attribute_classes, decorated, parameter_annotation, self_field};
 use super::*;
 use ruff_python_ast::name::Name;
 use ruff_python_ast::visitor::transformer::{self as ast_transformer, Transformer};
@@ -50,13 +51,21 @@ impl Linter {
             self.frame_fields.remove(class);
         }
         for (func, class) in functions.found {
-            let mut names = self.held_frames(&receiver_classes(func), "");
+            // `@validate_call`, `@app.post(..)`: the decorator may build or swap what is given.
+            let mut names = if decorated(func) {
+                Vec::new()
+            } else {
+                self.held_frames(&receiver_classes(func), "")
+            };
             if let Some(class) = class.filter(|_| is_instance_method(func)) {
                 names.extend(self.held_frames(
                     &HashMap::from([("self".to_string(), class.name.to_string())]),
                     "",
                 ));
-                names.extend(self.held_frames(&attribute_classes(class), "self."));
+                let mut held = attribute_classes(class);
+                // `self.members = o` in another method, or by `setattr`: any object may be there.
+                held.retain(|attr, _| !self.is_rebound(&format!(".{attr}")));
+                names.extend(self.held_frames(&held, "self."));
             }
             if !names.is_empty() {
                 let mut rebound = Rebound::default();
@@ -108,20 +117,57 @@ impl Linter {
         })
     }
 
+    // The frames `holders` hold: with the columns every store into the field gives when they
+    // are all queries, else open to columns the declared schema does not name.
     fn held_frames(
-        &self,
+        &mut self,
         holders: &HashMap<String, String>,
         prefix: &str,
     ) -> Vec<(String, String)> {
-        holders
-            .iter()
-            .filter_map(|(holder, class)| Some((holder, self.frame_fields.get(class)?)))
-            .flat_map(|(holder, fields)| {
-                fields.iter().map(move |(field, schema)| {
-                    (format!("{prefix}{holder}.{field}"), open_name(schema))
-                })
-            })
-            .collect()
+        let mut held = Vec::new();
+        for (holder, class) in holders {
+            let Some(fields) = self.frame_fields.get(class).cloned() else {
+                continue;
+            };
+            for (field, schema) in fields {
+                let name = format!("{prefix}{holder}.{field}");
+                if let Some(schema) = self.held_schema(class, &field, &schema) {
+                    held.push((name, schema));
+                }
+            }
+        }
+        held
+    }
+
+    fn held_schema(&mut self, class: &str, field: &str, schema: &str) -> Option<String> {
+        match self.stored_field(class, field) {
+            field_stores::Stored::Columns(columns, sources) => {
+                Some(self.stored_schema(class, field, columns, &sources))
+            }
+            field_stores::Stored::Broken(site) if !schema.is_empty() => {
+                let open = open_name(schema);
+                if !site.is_empty() {
+                    self.trace_breaks.entry(open.clone()).or_insert(site);
+                }
+                Some(open)
+            }
+            field_stores::Stored::Broken(_) => None,
+        }
+    }
+
+    fn stored_schema(
+        &mut self,
+        class: &str,
+        field: &str,
+        columns: Vec<String>,
+        sources: &[String],
+    ) -> String {
+        let name = format!("__inferred_{class}.{field}_stored");
+        if !self.schemas.contains_key(&name) {
+            self.schemas.insert(name.clone(), columns);
+            self.schema_origins.insert(name.clone(), sources.join(", "));
+        }
+        name
     }
 
     // `open`, which stands for a declared schema (see `open_name`) with any other columns.
@@ -153,7 +199,8 @@ impl Linter {
                 Stmt::AnnAssign(ann) => {
                     if let Expr::Name(name) = &*ann.target {
                         annotated.insert(name.id.as_str());
-                        self.declare_field(&mut fields, name.id.as_str(), Some(&ann.annotation));
+                        let annotation = Some(&*ann.annotation);
+                        self.declare_field(&mut fields, name.id.as_str(), annotation, true);
                     }
                 }
                 Stmt::Assign(assign) => {
@@ -166,7 +213,7 @@ impl Linter {
                 }
                 Stmt::FunctionDef(func) => {
                     let returns = func.returns.as_deref().filter(|_| is_property(func));
-                    self.declare_field(&mut fields, func.name.as_str(), returns);
+                    self.declare_field(&mut fields, func.name.as_str(), returns, false);
                 }
                 _ => {}
             }
@@ -174,15 +221,21 @@ impl Linter {
         fields
     }
 
+    // A field annotated as a frame with no closed schema is held under the empty schema: only
+    // what is stored into it can say its columns.
     fn declare_field(
         &self,
         fields: &mut HashMap<String, String>,
         name: &str,
         annotation: Option<&Expr>,
+        stored: bool,
     ) {
         match annotation.and_then(|a| self.annotated_frame(a)) {
             // `...` leaves the frame open to columns its schema does not name.
             Some(frame) if !frame.open => fields.insert(name.to_string(), frame.schema),
+            _ if stored && annotation.is_some_and(frame_params::is_frame_annotation) => {
+                fields.insert(name.to_string(), String::new())
+            }
             _ => fields.remove(name),
         };
     }
@@ -198,14 +251,14 @@ impl Linter {
             match stmt {
                 Stmt::AnnAssign(ann) => {
                     if let Some(field) = self_field(&ann.target) {
-                        self.declare_field(fields, field, Some(&ann.annotation));
+                        self.declare_field(fields, field, Some(&ann.annotation), true);
                     }
                 }
                 Stmt::Assign(assign) => {
                     let annotation = parameter_annotation(init, &assign.value);
                     let stored = assign.targets.iter().filter_map(self_field);
                     for field in stored.filter(|f| !annotated.contains(f)) {
-                        self.declare_field(fields, field, annotation);
+                        self.declare_field(fields, field, annotation, true);
                     }
                 }
                 _ => {}
@@ -221,7 +274,9 @@ impl Linter {
             .cloned()
             .unwrap_or_default()
         {
-            self.register_open_schema(&schema);
+            if schema.ends_with(OPEN_SUFFIX) {
+                self.register_open_schema(&schema);
+            }
             if self.schemas.contains_key(&schema) {
                 self.variables.insert(name, (schema, line));
             }
@@ -243,59 +298,6 @@ fn is_instance_method(func: &ast::StmtFunctionDef) -> bool {
         .args
         .first()
         .is_some_and(|p| p.parameter.name.as_str() == "self")
-}
-
-fn self_field(expr: &Expr) -> Option<&str> {
-    let attr = expr.as_attribute_expr()?;
-    matches!(&*attr.value, Expr::Name(n) if n.id.as_str() == "self").then(|| attr.attr.as_str())
-}
-
-fn parameter_annotation<'a>(func: &'a ast::StmtFunctionDef, value: &Expr) -> Option<&'a Expr> {
-    let name = value.as_name_expr()?.id.as_str();
-    func.parameters
-        .iter_non_variadic_params()
-        .find(|p| p.parameter.name.as_str() == name)?
-        .parameter
-        .annotation
-        .as_deref()
-}
-
-// The class each attribute of `class` holds an instance of: `members: Members` in its body, or
-// what `__init__` stores.
-fn attribute_classes(class: &ast::StmtClassDef) -> HashMap<String, String> {
-    let mut held = HashMap::new();
-    for stmt in &class.body {
-        match stmt {
-            Stmt::AnnAssign(ann) => {
-                if let (Expr::Name(field), Expr::Name(kind)) = (&*ann.target, &*ann.annotation) {
-                    held.insert(field.id.to_string(), kind.id.to_string());
-                }
-            }
-            Stmt::FunctionDef(func) if func.name.as_str() == "__init__" => {
-                held.extend(init_attribute_classes(func));
-            }
-            _ => {}
-        }
-    }
-    held
-}
-
-// `self.members = members` for `members: Members`, and `self.members = Members(..)`.
-fn init_attribute_classes(init: &ast::StmtFunctionDef) -> HashMap<String, String> {
-    init.body
-        .iter()
-        .filter_map(|stmt| {
-            let assign = stmt.as_assign_stmt()?;
-            let [target] = assign.targets.as_slice() else {
-                return None;
-            };
-            let class = match &*assign.value {
-                Expr::Call(call) => call.func.as_name_expr(),
-                value => parameter_annotation(init, value)?.as_name_expr(),
-            }?;
-            Some((self_field(target)?.to_string(), class.id.to_string()))
-        })
-        .collect()
 }
 
 // Every function of a module, with the class a method belongs to.

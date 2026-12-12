@@ -127,6 +127,23 @@ pub(crate) fn extract_string_list_or_single(expr: &Expr) -> Option<Vec<String>> 
     }
 }
 
+// The columns a subscript's key selects: `df["a"]`, `df[["a", "b"]]`. A tuple key
+// (`df["A", "1"]`) is one label, of columns that may be a MultiIndex: not a list of columns.
+pub(crate) fn subscript_columns(slice: &Expr) -> Option<Vec<String>> {
+    match slice {
+        Expr::Tuple(_) => None,
+        other => extract_string_list_or_single(other),
+    }
+}
+
+// As `subscript_columns`, for a list key only.
+pub(crate) fn subscript_column_list(slice: &Expr) -> Option<Vec<String>> {
+    match slice {
+        Expr::Tuple(_) => None,
+        other => extract_string_list(other),
+    }
+}
+
 pub(crate) fn feast_columns_from_list_expr(
     features_list: &Expr,
     full_feature_names: bool,

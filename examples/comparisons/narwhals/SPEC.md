@@ -10,7 +10,7 @@
 ## Key Findings
 
 ### Narwhals Version
-- `2.26.0`
+- `2.31.0`
 
 ### Test Results
 
@@ -45,9 +45,10 @@ uv run mypy c_typedframes_comparison.py --config-file mypy_typedframes.ini 2>&1
 
 Result:
 ```
-c_typedframes_comparison.py:67: error: Column 'sku' does not exist in OrderSchema (defined at line 64)  [misc]
-c_typedframes_comparison.py:83: error: Column 'nonexistent' does not exist in OrderSchema (defined at line 80)  [misc]
-Found 2 errors in 1 file (checked 1 source file)
+c_typedframes_comparison.py:48: error: Column 'custmer_name' does not exist in OrderSchema {customer_name, order_id, product_sku, quantity, shipped, total, unit_price} (defined at c_typedframes_comparison.py:17) (did you mean 'customer_name'?)  [misc]
+c_typedframes_comparison.py:67: error: Column 'sku' does not exist in OrderSchema {customer_name, order_id, product_sku, quantity, shipped, total, unit_price} (defined at c_typedframes_comparison.py:17)  [misc]
+c_typedframes_comparison.py:83: error: Column 'nonexistent' does not exist in OrderSchema {customer_name, order_id, product_sku, quantity, shipped, total, unit_price} (defined at c_typedframes_comparison.py:17)  [misc]
+Found 3 errors in 1 file (checked 1 source file)
 ```
 
 **Requires `pandas-stubs`**: without it, mypy cannot resolve pandas subscript access
@@ -55,12 +56,9 @@ Found 2 errors in 1 file (checked 1 source file)
 column errors go undetected — only the polars-side error (`process_polars`, above) would
 be caught. `pandas-stubs>=3.0.0` is a direct dependency of this comparison for that reason.
 
-**One known gap, confirmed here**: the pandas-side typo in `process_pandas` —
-`df_checked.groupby("custmer_name")` — is **not** caught. typedframes currently tracks
-column names passed to subscript access (`df["col"]`) and `pl.col()`-style expressions,
-but not column names passed as `.groupby()` arguments. The two subscript-based errors
-(`process_polars`'s `df_checked["sku"]` and `process_completely_missing`'s
-`df_checked["nonexistent"]`) are both caught correctly.
+All three typos are caught: the pandas-side `df_checked.groupby("custmer_name")` in
+`process_pandas` (with a suggestion), `process_polars`'s `df_checked["sku"]` and
+`process_completely_missing`'s `df_checked["nonexistent"]`.
 
 ---
 

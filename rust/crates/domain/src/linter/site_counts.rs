@@ -157,6 +157,7 @@ impl Linter {
             col: current_col,
             var: var_hint.to_string(),
             phrase: String::new(),
+            reason: String::new(),
         });
     }
 
@@ -271,7 +272,8 @@ impl Linter {
     // Whether this is the first `unverifiable-column` for the frame `schema_name` belongs
     // to; later ones add nothing the first did not say.
     pub(super) fn first_unverifiable_report(&self, schema_name: &str) -> bool {
-        !self.is_open_by_declaration(schema_name)
+        let root = self.unresolved_root_of(schema_name);
+        (!self.is_open_by_declaration(schema_name) || self.trace_breaks.contains_key(&root))
             && self
                 .reported_unverifiable
                 .borrow_mut()
@@ -280,6 +282,24 @@ impl Linter {
 
     pub(super) fn unverifiable_message(&self, col_name: &str, schema_name: &str) -> String {
         let root = self.unresolved_root_of(schema_name);
+        if let Some(site) = self.trace_breaks.get(&root) {
+            return format!(
+                "Column '{col_name}' cannot be verified: the frame's schema allows columns it does \
+                 not name, and the frame stored into this field at {site} could not be traced to \
+                 its source; fix: store a query result there, or close the schema. Reported once \
+                 per frame."
+            );
+        }
+        if let Some((line, why)) =
+            inferred_schema_line(&root).and_then(|line| Some((line, self.load_breaks.get(&line)?)))
+        {
+            return format!(
+                "Column '{col_name}' cannot be verified: the frame from line {line} has no known \
+                 column list, as the SQL given there could not be followed to its text: {why}; \
+                 fix: pass the query as a literal or as the text of a `.sql` file the checker can \
+                 follow. Reported once per frame."
+            );
+        }
         let origin = inferred_schema_line(&root).map_or_else(
             || "the frame".to_string(),
             |line| format!("the frame from line {line}"),

@@ -118,7 +118,7 @@ impl UsageScan<'_> {
 
     fn record_groupby_selection(&mut self, at: TextSize, sub: &ruff_python_ast::ExprSubscript) {
         let keys = self.groupby_keys(&sub.value).unwrap_or_default();
-        match crate::ast_extract::extract_string_list_or_single(&sub.slice) {
+        match crate::ast_extract::subscript_columns(&sub.slice) {
             Some(selected) => {
                 for column in keys.into_iter().chain(selected) {
                     self.record_column(at, column);
@@ -145,7 +145,7 @@ impl UsageScan<'_> {
 
     fn visit_subscript(&mut self, at: TextSize, sub: &ruff_python_ast::ExprSubscript) {
         if let Some(receiver) = self.tainted_name(&sub.value) {
-            match crate::ast_extract::extract_string_list_or_single(&sub.slice) {
+            match crate::ast_extract::subscript_columns(&sub.slice) {
                 Some(cols) => {
                     for col in cols {
                         self.record_column(at, col);

@@ -82,7 +82,7 @@ impl Linter {
         }
         // A literal list of names selects exactly those columns, whatever the
         // frame it is taken from held.
-        ast_extract::extract_string_list(&subscript.slice)
+        ast_extract::subscript_column_list(&subscript.slice)
     }
 
     pub(super) fn returned_sql_columns(

@@ -62,6 +62,7 @@ mod report_names;
 mod returned_loads;
 mod self_frames;
 mod sql;
+mod sql_sources;
 mod static_eval;
 pub mod suggest;
 mod typo;

@@ -37,6 +37,47 @@ pub(crate) fn resolve_param_schema_requires(
 // A function identified by the file that defines it and its name within that file.
 pub(crate) type FuncNode = (String, String);
 
+/// What `resolve_module_file` gave for (module, root) against this index's files.
+#[derive(Default)]
+pub(crate) struct ResolveMemo(std::sync::RwLock<HashMap<(String, PathBuf), Option<String>>>);
+
+impl ProjectIndex {
+    /// `resolve_module_file`, falling back to the importer's own `package_root` when the
+    /// project root (a `pyproject.toml` above code not on its import path) misses; remembered
+    /// per (module, root).
+    pub(crate) fn resolve_module(
+        &self,
+        fs: &dyn crate::ports::FileSystem,
+        module_name: &str,
+        project_root: &Path,
+        importer: Option<&Path>,
+        own_root: &std::cell::OnceCell<PathBuf>,
+    ) -> Option<String> {
+        let at = |root: &Path| {
+            let key = (module_name.to_string(), root.to_path_buf());
+            if let Some(done) = self
+                .resolve_memo
+                .0
+                .read()
+                .ok()
+                .and_then(|m| m.get(&key).cloned())
+            {
+                return done;
+            }
+            let found = resolve_module_file(fs, module_name, root, &self.files);
+            if let Ok(mut memo) = self.resolve_memo.0.write() {
+                memo.insert(key, found.clone());
+            }
+            found
+        };
+        at(project_root).or_else(|| {
+            let importer = importer?;
+            let own = own_root.get_or_init(|| self.package_roots.of_file(fs, importer));
+            (own != project_root).then(|| at(own)).flatten()
+        })
+    }
+}
+
 // Resolve a delegate call target (a bare name, as written at the call site) to the
 // node that actually defines it: a same-file function first, else a function
 // reached by following `from_file`'s own `from X import name` statements.
@@ -68,27 +109,6 @@ pub(crate) fn resolve_module_file(
         .filter_map(|p| p.to_str())
         .find(|p| files.contains_key(*p))
         .map(str::to_string)
-}
-
-// `resolve_module_file`, falling back to the importer's own `package_root` when the
-// project root (a `pyproject.toml` above code that is not on its import path) misses. The
-// importer's root is walked once per `own_root` and once per directory in `roots`.
-pub(crate) fn resolve_module_file_with_root(
-    fs: &dyn crate::ports::FileSystem,
-    module_name: &str,
-    project_root: &Path,
-    importer: Option<&Path>,
-    own_root: &std::cell::OnceCell<PathBuf>,
-    roots: &crate::config::PackageRoots,
-    files: &HashMap<String, IndexEntry>,
-) -> Option<String> {
-    resolve_module_file(fs, module_name, project_root, files).or_else(|| {
-        let importer = importer?;
-        let own = own_root.get_or_init(|| roots.of_file(fs, importer));
-        (own != project_root)
-            .then(|| resolve_module_file(fs, module_name, own, files))
-            .flatten()
-    })
 }
 
 // Resolve a delegate call target (a bare name, as written at the call site) to the

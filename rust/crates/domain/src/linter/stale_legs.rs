@@ -259,6 +259,7 @@ impl Linter {
             self.check_annotated_assignment(ann, errors);
         }
         self.forget_rebound_dtypes(stmt);
+        self.bind_block_aliases(stmt);
         self.visit_stmt_inner(stmt, errors);
         self.value_checked_early = false;
         self.track_instance_binding(stmt);
@@ -275,7 +276,10 @@ impl Linter {
         self.apply_frame_facts(stmt, frame_facts);
         self.bind_frame_alias(stmt);
         self.note_dtype_writes(dtype_writes);
+        self.bind_other_aliases(stmt);
         self.forget_polars_in_place_edits(stmt);
+        self.forget_frames_changed_indirectly(stmt);
+        self.follow_escaped_frames(stmt);
         let (frame_line, _) = self.source_location(stmt.range().start());
         self.note_frame_list(stmt, frame_line);
         self.end_path(stmt);

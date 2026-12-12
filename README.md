@@ -8,7 +8,7 @@
 
 > ⚠️ **Project Status: Proof of Concept**
 >
-> `typedframes` (v0.16.0) is currently an experimental proof-of-concept. The core static analysis and mypy/Rust
+> `typedframes` (v0.17.0) is currently an experimental proof-of-concept. The core static analysis and mypy/Rust
 > integrations work, but expect rough edges. The codebase prioritizes demonstrating the viability of static DataFrame
 > column checking over production-grade stability.
 >
@@ -353,8 +353,13 @@ literal. A loop over a few frames is followed once per frame, so `d["FamilySize"
 each: `for d in [train, test]:`, a name bound to such a list (and grown by `append`/`extend`/`+=`), a dict's
 `.items()`/`.values()` (literal or bound to a name), `enumerate(..)`, and `zip(..)` with a literal list. A list
 changed any other way is no longer followed, and a loop over frames that can't be followed once per frame,
-or a write through `data[i][..]`, leaves each frame's columns open. The row of `for _, row in df.iterrows()`
-is checked like the frame (`row["zz"]`), and so is the named tuple of `for row in df.itertuples()`
+or a write through `data[i][..]`, leaves each frame's columns open. So does a change made through what a frame
+hands out (`df.groupby("k").obj`, `df.style.data`), a callable given to it that may change it
+(`df.where(lambda d: d.insert(..))`, `df.pipe(g)`), a helper that reaches its parameter through another name,
+a container or a closure, or carries a decorator, a function, method or class of the project that changes or keeps
+the frame at any argument position or keyword, or a name bound to a call that may give the frame back as itself
+(`e = ident(df)`). After `df.reset_index(inplace=True)` the columns are open unless `drop=True`. The row of
+`for _, row in df.iterrows()` is checked like the frame (`row["zz"]`), and so is the named tuple of `for row in df.itertuples()`
 (`row.zz`). A test the checker can decide takes its branch alone: a comparison of the loop's value,
 `d is train` in a loop over frames, or `"a" in df.columns` that is certainly false, of a frame whose column
 list is exact (a literal, or one only written to in ways the checker follows).
@@ -399,7 +404,8 @@ both raise.
   besides the keys.
 - `missing-attribute`: an attribute a polars frame does not have, read as `df.name`: a column (polars has
   no attribute access to columns; read it as `df["name"]`) or a pandas attribute such as `df.at`. A file
-  that registers a polars namespace is not checked for it.
+  that registers a polars namespace is not checked for it. On pandas, `df.pandera` is the accessor pandera
+  registers, not a column.
 
 **pandas calls that pandas itself rejects.** A `merge` (or `pd.merge`) whose keys pandas will not compare
 (a number and a string, or a datetime or timedelta and anything else) is `column-type-mismatch`, as is a key
@@ -466,9 +472,18 @@ imported from another, reads as what it stands for: it is read through the modul
 (`from m2 import Frame`, `m2.Frame` after `import m2`, or a package that re-exports it), so two modules may
 each define their own `Frame`.
 
-**Frames held by other objects.** `members.frame["spnd"]` is a `likely-column-typo` warning when `members: Members` and
-the class `Members` annotates its `frame` field (a dataclass field, property, or what `__init__` stores) with a schema
-that has `spend`, in this file or another. See [the usage guide](docs/usage.md#frames-known-only-by-name).
+**Frames held by other objects.** `members.frame["spnd"]`, with `members: Members` and `frame` a field `Members`
+annotates as a frame, is `unknown-column` when every place in the project that stores into the field, notebooks
+included, stores a query result whose SQL selects no `spnd` (or a frame literal without it), and every other use of the
+field is known only to read it. When a store is something else, the frame may be changed or replaced where the checker
+cannot see (handed to a call not known only to read it, kept elsewhere, reached by `getattr`, `setattr`, `__dict__` or
+`inspect.getmembers`, a class with its own `__setattr__`, `__post_init__` or another decorator, a class referred to
+other than by calling it or built by a library such as pydantic, a holder reached through a `Protocol` or a decorated
+function, changed through what it hands out such as `.groupby(..).obj` or a callable given to it, handed to a setter or
+operator of the project that may change it, or handed to a helper that reaches it through another name, container,
+loop or closure), or the check covers less than the whole project, the
+field keeps
+its annotation: with a schema that has `spend`, it is a `likely-column-typo` warning. See [the usage guide](docs/usage.md#frames-known-only-by-name).
 
 **pyrefly's schema classes.** A class with no base, decorator or method whose body is only polars dtype
 annotations (`station: pl.String`, `temp: pl.Float64`) is read as a schema, the form pyrefly checks, so the
@@ -520,9 +535,11 @@ name written through.
 - [`examples/features/multi_file_with_schema/`](examples/features/multi_file_with_schema/) — same scenario with `BaseSchema`
   classes; the checker follows schemas across module boundaries via the project index.
 - SQL / data-warehouse column inference — the column set is inferred from a query's `SELECT` list instead of
-  `usecols=`/`columns=`, including tracing the query back through a single-assignment variable, a `.sql` file, or a
+  `usecols=`/`columns=`, including tracing the query back through a single-assignment variable, a `.sql` file, a
   query accessor (`repo.get(query.inference)` with `inference.sql` beside the imported `query`, even when the
-  repository's package cannot be read),
+  repository's package cannot be read), or the project code that reads the file (constants, loader functions, folder
+  scans, query objects, enums and jinja templates, across modules); where a query cannot be followed, the warning
+  names the place it stopped,
   and dialect-aware identifier case folding (`sql_dialect` in `pyproject.toml` — see [Project-level
   configuration](docs/api/cli.md#project-level-configuration)):
   [`examples/sql_connectors/snowflake/`](examples/sql_connectors/snowflake/), [`examples/sql_connectors/bigquery/`](examples/sql_connectors/bigquery/),
@@ -654,7 +671,7 @@ repos:
         name: typedframes check
         entry: typedframes check . --strict
         language: python
-        additional_dependencies: ["typedframes==0.16.0"]
+        additional_dependencies: ["typedframes==0.17.0"]
         types_or: [python, jupyter]
         pass_filenames: false
 ```
@@ -703,7 +720,7 @@ The action installs the PyPI wheel into a throwaway virtualenv and runs the chec
 | Input | Default | |
 |-------|---------|-|
 | `path` | `.` | File or directory to check |
-| `version` | `latest` | PyPI version to install, e.g. `"0.16.0"` |
+| `version` | `latest` | PyPI version to install, e.g. `"0.17.0"` |
 | `strict` | `true` | Fail the step on errors — `typedframes check` exits 0 without it |
 | `coverage-fail-under` | *(unset)* | Minimum DataFrame schema coverage, e.g. `"90"` |
 | `coverage-detail` | `summary` | Or `term-missing` for the per-file breakdown, `explain` to diagnose a lower-than-expected total |
@@ -845,17 +862,17 @@ plus the requested features, so both halves get checked normally. See
 Fast feedback reduces development time. The typedframes Rust binary provides near-instant column checking.
 
 **Benchmark results** (median of 5 runs ± one standard deviation, 3 warmup, caches cleared between runs):
-*2026-11-28 · Darwin 27.2.0 · arm · CPython 3.15.0 · 64GiB RAM · Great Expectations pinned @ 1.23.2*
+*2026-12-12 · Darwin 27.2.0 · arm · CPython 3.15.0 · 64GiB RAM · Great Expectations pinned @ 1.23.2*
 
 | Tool | Version | What it does | typedframes (12 files) | great_expectations (494 files) |
 |------|---------|--------------|------------------------|--------------------------------|
-| typedframes | 0.15.3 | DataFrame column checker | 12.4 ± 0.1 ms | 107.9 ± 0.6 ms |
-| ruff | 0.17.6 | Linter (no type checking) | 17.6 ± 0.9 ms | 207.2 ± 2.7 ms |
-| ty | 0.0.112 | Type checker | 40.6 ± 1.5 ms | 112.8 ± 5.3 ms |
-| pyrefly | 1.5.0 | Type checker | 89.5 ± 0.3 ms | 252.2 ± 6.6 ms |
-| mypy | 2.4.1 | Type checker (no plugin) | 1.88 ± 0.01 s | 3.18 ± 0.03 s |
-| mypy + typedframes | 2.4.1 | Type checker + column checker | 1.92 ± 0.01 s | 3.42 ± 0.02 s |
-| pyright | 1.1.414 | Type checker | 670.9 ± 7.6 ms | 4.04 ± 0.08 s |
+| typedframes | 0.17.0 | DataFrame column checker | 20.8 ± 0.3 ms | 132.9 ± 1.8 ms |
+| ruff | 0.17.7 | Linter (no type checking) | 26.2 ± 0.6 ms | 199.9 ± 3.3 ms |
+| ty | 1.4.0 | Type checker | 44.8 ± 0.9 ms | 121.1 ± 2.9 ms |
+| pyrefly | 1.5.3 | Type checker | 110.1 ± 4.8 ms | 255.0 ± 20.2 ms |
+| mypy | 2.4.1 | Type checker (no plugin) | 1.91 ± 0.03 s | 3.24 ± 0.07 s |
+| mypy + typedframes | 2.4.1 | Type checker + column checker | 1.96 ± 0.07 s | 3.52 ± 0.08 s |
+| pyright | 1.1.414 | Type checker | 687.2 ± 45.3 ms | 4.09 ± 0.07 s |
 
 *Run `uv run python benchmarks/benchmark_checkers.py` to reproduce.*
 
@@ -1103,7 +1120,7 @@ Comprehensive comparison of pandas/DataFrame typing and validation tools. **type
 
 | Feature                         | typedframes            | Pandera     | Great Expectations | strictly_typed_pandas | pandas-stubs | dataenforce | pandas-type-checks | StaticFrame      | narwhals | dataframely      | patito           | pyrefly            |
 |---------------------------------|------------------------|-------------|--------------------|-----------------------|--------------|-------------|--------------------|------------------|----------|------------------|------------------|--------------------|
-| **Version tested**              | 0.15.3                 | 0.34.1      | 1.23.2             | 0.3.7                 | 3.0.5.260914 | 0.1.2       | 1.1.3              | 5.1.1            | 2.26.0   | 3.1.2            | 0.8.6            | 1.5.0              |
+| **Version tested**              | 0.17.0                 | 0.36.0      | 1.25.0             | 0.3.7                 | 3.1.2.261202 | 0.1.2       | 1.1.3              | 5.2.1            | 2.31.0   | 3.1.4            | 0.8.6            | 1.5.3              |
 | **Analysis Type**               |
 | When errors are caught          | **Static (lint-time)** | Runtime     | Runtime            | Runtime               | Static       | Runtime     | Runtime            | Runtime          | Runtime  | Runtime          | Runtime          | Static             |
 | **Static Analysis (our focus)** |
@@ -1189,10 +1206,10 @@ column names; pyrefly checks Polars and Narwhals columns, as described below:
 - **[mypy](https://mypy-lang.org/)** (v2.4.1): The original Python type checker. typedframes provides a mypy plugin for
   column checking. See [performance benchmarks](#static-analysis-performance).
 
-- **[ty](https://github.com/astral-sh/ty)** (v0.0.112, Astral): New Rust-based type checker, faster than mypy on
+- **[ty](https://github.com/astral-sh/ty)** (v1.4.0, Astral): New Rust-based type checker, faster than mypy on
   large codebases. Does not support mypy plugins—use typedframes standalone checker.
 
-- **[pyrefly](https://pyrefly.org/)** (v1.5.0, Meta): Rust-based type checker from Meta, replacement for Pyre. Has
+- **[pyrefly](https://pyrefly.org/)** (v1.5.3, Meta): Rust-based type checker from Meta, replacement for Pyre. Has
   [experimental DataFrame checking](https://pyrefly.org/en/docs/dataframes/) for Polars and Narwhals: column names and
   dtypes, through common operations, against its own `Annotated` schema classes. It infers pandas columns but never
   reports an unknown pandas column. Its DataFrame errors need `preset = "default"` or stricter (with no
@@ -1231,7 +1248,9 @@ These tools serve different purposes:
 Pandera schemas you already have are read as they are: a `DataFrameModel` in an annotation or in `Model.validate(df)`,
 and a module-level `pa.DataFrameSchema({...})` with literal column keys in `SCHEMA.validate(df)`, give the frame their
 columns. A model or schema without `strict=True` (or `"filter"`) accepts columns it does not declare, as in pandera, and
-regex columns match by pattern (see [Pandera integration](docs/usage.md#pandera-integration)).
+regex columns match by pattern. Validating a frame whose columns are known keeps them (only the declared ones with
+`strict="filter"`), and with `strict=True` an undeclared one is `extra-column` (see
+[Pandera integration](docs/usage.md#pandera-integration)).
 
 Convert typedframes schemas to [Pandera](https://pandera.readthedocs.io/) schemas for runtime validation. Define your
 schema once, get both static and runtime checking.

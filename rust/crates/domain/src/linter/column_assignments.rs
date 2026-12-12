@@ -349,7 +349,7 @@ impl Linter {
         base_name: &ruff_python_ast::ExprName,
     ) {
         let base_str = base_name.id.as_str();
-        match ast_extract::extract_string_list(&sub.slice) {
+        match ast_extract::subscript_column_list(&sub.slice) {
             Some(cols) => {
                 let target_names: Vec<String> = assign
                     .targets
@@ -372,8 +372,12 @@ impl Linter {
                         .insert(name.clone(), (schema_name.clone(), current_line));
                 }
             }
-            // `df["a"]` is a Series, not a frame: nothing to propagate.
-            None if ast_extract::extract_string_literal(&sub.slice).is_some() => {}
+            // `df["a"]`, `df["A", "1"]`, `df[0]`: one column, a Series: nothing to propagate.
+            None if ast_extract::extract_string_literal(&sub.slice).is_some()
+                || matches!(
+                    &*sub.slice,
+                    Expr::Tuple(_) | Expr::NumberLiteral(_) | Expr::BooleanLiteral(_)
+                ) => {}
             None => {
                 // Boolean mask / unknown — passthrough base schema to target
                 self.assign_multi_column_boolean_mask_unknown(assign, current_line, base_str);

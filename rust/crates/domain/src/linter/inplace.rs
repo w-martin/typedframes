@@ -20,9 +20,7 @@ impl Linter {
             return;
         };
         let method = attr.attr.as_str();
-        let adds_index = method == "reset_index"
-            && self.can_rule_out_columns(&schema_name)
-            && !resets_index_dropping(call);
+        let adds_index = method == "reset_index" && !resets_index_dropping(call);
         if !self.runs_in_place(call)
             || !adds_index
                 && (ROW_PASSTHROUGH_METHODS.contains(&method)

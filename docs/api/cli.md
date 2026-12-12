@@ -188,9 +188,42 @@ This also traces the query text back through:
   (`df.merge(...)`), selects a list of columns, or returns it as `-> pd.DataFrame`. When the result is
   only read by key, it may be a row or a response, so a near miss of a selected column is the
   warning `likely-column-typo` and other keys are accepted. Such a loader may change the case of the
-  names, so the query's columns are matched in any case.
+  names, so the query's columns are matched in any case. Handing the result to a parameter,
+  constructor field or attribute annotated as a frame shows it is one too.
   Template placeholders in the file (`{{ x }}`, `{% ... %}`, `${x}`, `{x}`, `%(x)s`) are
   neutralised before parsing; a `SELECT` list that itself depends on one is left unresolved;
+- **the code that reads the file**, in any module of the project: a constant
+  (`MEMBERS_SQL = (Path(__file__).parent / "sql" / "members.sql").read_text()`, or
+  `importlib.resources.files("pkg").joinpath(...)`), a loader function given the name
+  (`load_sql("members")`, `@cache` or `@lru_cache` or not; another decorator may change what it
+  returns, so it is not followed), a folder scan into attributes or a dict
+  (`setattr(self, p.stem, p.read_text())` over `glob("*.sql")`, `{p.stem: p.read_text() for p in ...}`,
+  a class's or module's `__getattr__`), a query object whose property or method reads its file
+  (`Query("members").sql`), an `Enum` whose members name the files (`Query.MEMBERS.text()`), and a
+  jinja `Environment(loader=FileSystemLoader(...))` template (`env.get_template("members.sql").render(...)`).
+  The value is followed through imports and re-exports, names bound once, functions that return
+  it, and fields of objects and classes, to the file it is read from. A name bound differently on
+  two branches or in a loop is not followed, nor is one the project also changes somewhere else:
+  a module's name set through the module (also by way of `sys.modules` or `globals()`), declared
+  `global`, imported by another module and bound again there, or bound again by a comprehension
+  or lambda; a table whose items are set or removed, also through a local bound to it; an
+  attribute set on the object from outside its class, outside `__init__` or in a subclass's
+  `__init__`; and an enum whose members' `_value_` is set. A name bound in a `try` and its
+  `except`, a loop or a `match` is followed only when every way through binds it alike, and a
+  loader only when every `return` agrees. A name bound again any other way is not followed:
+  unpacked into (`[MEMBERS_SQL] = ..`), bound by `:=`, a `for` target, an `except .. as` or a
+  `case` capture, a `def`, `class` or `import .. as` of the same name, a star import after it,
+  or a `global` or `nonlocal` declaration in a nested function; the same holds for a loader's
+  parameter. A module whose paths or templates are set from another module
+  (`queries.SQL = ..`, `q.env.loader = ..`) or replaced in the module (`env.loader = ..`), an
+  import a later star import may replace, and a load patched with `mock.patch`,
+  `patch.object` or `monkeypatch.setattr` are not followed either. Text changed after it is read (`.replace(..)`), a loader
+  with a decorator other than `functools.cache` or `lru_cache`, a `.sql` file the module writes,
+  and a load whose function the project replaces (`pd.read_sql = ...`) are not followed either. A
+  template is left unresolved when what it renders may decide the columns: a `{% ... %}` tag or a
+  placeholder joined to a name (`{{ prefix }}_tier`) in a `SELECT` list, a placeholder or tag in a
+  SQL comment, a tag other than `if`, `for` and `set` (`extends`, `include`, `import`, `macro`),
+  or an `Environment` given options besides its `loader`;
 - SQLAlchemy's `text(...)` wrapper, `select(Model.col1, Model.col2, ...)` (Core, against
   a declarative model's columns), and connector-specific shapes like
   `client.query(sql).to_dataframe()` (BigQuery), `spark.sql(sql).toPandas()`
@@ -202,6 +235,14 @@ injection anti-pattern parameterized queries exist to avoid — and falls throug
 `untracked-dataframe` like any other unresolvable load, without a separate injection
 warning (the checker has no taint analysis to distinguish a safe interpolation from a
 real vulnerability).
+
+When the query given to a load cannot be followed to its text, `untracked-dataframe` says where
+it stopped: the name, attribute or call it could not get past, with its file and line
+(`` `query` is a parameter, or is bound by a loop, `with`, `:=` or unpacking (app/load.py:12) ``). A load
+through a repository the checker cannot read, handed `sql=` it cannot follow, is counted and
+warned about the same way when its result is used as a frame; when the repository is annotated
+`-> pd.DataFrame`, the first column read off the frame is `unverifiable-column`, naming the same
+place. `--coverage-detail=explain` lists these under `why columns are unknown:`.
 
 Set `sql_dialect` in `pyproject.toml` to fold identifier case the way a specific engine
 does (e.g. Snowflake upper-cases unquoted identifiers, Postgres/Redshift lower-case

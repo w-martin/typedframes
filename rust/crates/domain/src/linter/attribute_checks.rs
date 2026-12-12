@@ -1,5 +1,8 @@
 use super::*;
 
+// Accessors a library registers on pandas DataFrames.
+const REGISTERED_ACCESSORS: &[&str] = &["pandera"];
+
 impl Linter {
     pub(super) fn check_schema_attribute(
         &self,
@@ -26,9 +29,18 @@ impl Linter {
             None => false,
         };
         let polars_only = self.pandas_only_file && defined == Some((false, true));
-        if !known && (polars_only || !RESERVED_METHODS.contains(&attr_name)) {
+        if !known
+            && (polars_only || !RESERVED_METHODS.contains(&attr_name))
+            && !self.may_be_registered(attr_name)
+        {
             self.check_attribute_column(errors, attr, schema_name, defined_line, attr_name);
         }
+    }
+
+    // `df.pandera`: an accessor pandera registers on pandas frames once anything in the process
+    // imports it, which another module or a dependency may have done.
+    fn may_be_registered(&self, attr_name: &str) -> bool {
+        REGISTERED_ACCESSORS.contains(&attr_name)
     }
 
     // A polars frame has no attribute for a column, nor pandas' own (`df.at`): polars raises

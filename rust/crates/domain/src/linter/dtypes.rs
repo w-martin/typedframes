@@ -282,16 +282,23 @@ impl Linter {
         } else {
             return;
         }
-        let group = match self.alias_groups.get(source.id.as_str()) {
+        self.join_alias_group(source.id.as_str(), target.id.as_str());
+    }
+
+    pub(super) fn join_alias_group(&mut self, source: &str, target: &str) {
+        if source == target {
+            return;
+        }
+        let group = match self.alias_groups.get(source) {
             Some(group) => *group,
             None => {
                 self.next_alias_group += 1;
                 self.alias_groups
-                    .insert(source.id.to_string(), self.next_alias_group);
+                    .insert(source.to_string(), self.next_alias_group);
                 self.next_alias_group
             }
         };
-        self.alias_groups.insert(target.id.to_string(), group);
+        self.alias_groups.insert(target.to_string(), group);
     }
 
     // A constructor or load: `pl.DataFrame({..})`, `pd.DataFrame({..})`,

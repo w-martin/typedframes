@@ -7,6 +7,7 @@ pub(crate) fn format_explain(sources: &Sources, root: &Path) -> String {
     if sources.all_dataframe_calls.is_empty()
         && sources.leg_events.is_empty()
         && sources.untyped_site_usage.is_empty()
+        && untraced(sources.untyped_sites).next().is_none()
     {
         return "No DataFrame-shaped calls found to check".to_string();
     }
@@ -67,6 +68,7 @@ pub(crate) fn format_explain(sources: &Sources, root: &Path) -> String {
                 ));
             }
         }
+        lines.extend(reason_lines(untyped_here));
         let file_usage = sorted_by_position(usage.get(name));
         if !file_usage.is_empty() {
             lines.push("  columns used downstream:".to_string());
@@ -80,6 +82,47 @@ pub(crate) fn format_explain(sources: &Sources, root: &Path) -> String {
         }
     }
     lines.join("\n")
+}
+
+// The untyped sites that say why their columns are unknown, in order.
+fn reasoned<'a>(untyped: &[&'a Value]) -> Vec<&'a Value> {
+    let mut found: Vec<&Value> = untyped
+        .iter()
+        .copied()
+        .filter(|site| !text(site, "reason").is_empty())
+        .collect();
+    found.sort_by_key(|site| line_key(site));
+    found
+}
+
+fn reason_lines(untyped: &[&Value]) -> Vec<String> {
+    let found = reasoned(untyped);
+    if found.is_empty() {
+        return Vec::new();
+    }
+    let mut lines = vec!["  why columns are unknown:".to_string()];
+    lines.extend(found.into_iter().map(|site| {
+        format!(
+            "    {:<12} {:<16} {}",
+            location(site),
+            text(site, "var"),
+            text(site, "reason")
+        )
+    }));
+    lines
+}
+
+fn reason_entries(untyped: &[&Value]) -> Vec<Value> {
+    reasoned(untyped)
+        .into_iter()
+        .map(|site| {
+            let rest = vec![
+                ("var", site["var"].clone()),
+                ("reason", site["reason"].clone()),
+            ];
+            positioned(site, rest)
+        })
+        .collect()
 }
 
 // An object with `line` and `col`, then the notebook `cell` if there is one, then `rest`.
@@ -157,6 +200,7 @@ pub(crate) fn explain_json(sources: &Sources, root: &Path) -> Value {
                 )
             })
             .collect();
+        let unknown = reason_entries(untyped.get(name).map_or(&[], Vec::as_slice));
         let used: Vec<Value> = sorted_by_position(usage.get(name))
             .into_iter()
             .map(|item| {
@@ -175,6 +219,7 @@ pub(crate) fn explain_json(sources: &Sources, root: &Path) -> Value {
             "calls": call_entries,
             "tracking_ended": ended,
             "columns_used": used,
+            "untracked_reasons": unknown,
         }));
     }
     json!({ "files": files })

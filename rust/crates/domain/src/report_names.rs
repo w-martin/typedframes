@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use std::sync::OnceLock;
 
 /// Python builtins, and the dunder/self names every class uses.
-const PYTHON: &[&str] = &[
+pub(crate) const PYTHON: &[&str] = &[
     "self",
     "cls",
     "print",

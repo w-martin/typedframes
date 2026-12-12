@@ -128,6 +128,7 @@ impl Linter {
         let module = lifted.as_ref().unwrap_or(module);
         let dicts = crate::dict_frames::rewrite(module);
         let module = dicts.as_ref().unwrap_or(module);
+        self.collect_sql_sources(module, source, path);
         self.declared_frames = self.find_declared_frames(module);
         let held = object_frames::rewrite(module, &self.declared_frames);
         let module = held.as_ref().unwrap_or(module);

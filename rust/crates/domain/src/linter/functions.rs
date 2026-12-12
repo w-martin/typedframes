@@ -12,7 +12,9 @@ impl Linter {
         classes.extend(receiver_classes(func_def));
         let outer_classes = std::mem::replace(&mut self.instance_classes, classes);
         let outer_function = self.current_function.replace(func_def.range().start());
+        let outer_sql_locals = self.enter_sql_locals(func_def);
         self.visit_function_body(errors, func_def, fn_def_line);
+        self.sql_locals = outer_sql_locals;
         self.current_function = outer_function;
         self.instance_classes = outer_classes;
         // Infer a column *contract* for the function's first parameter: every
@@ -192,6 +194,7 @@ impl Linter {
         let outer_return = std::mem::replace(&mut self.current_return, returns);
         let outer_untracked = std::mem::take(&mut self.untracked_dtypes);
         let outer_aliases = std::mem::take(&mut self.alias_groups);
+        let outer_escapes = std::mem::take(&mut self.escapes);
         let outer_annotation_aliases = self.enter_alias_scope(&func_def.body, &func_def.parameters);
         self.visit_body(&func_def.body, errors);
         if let Some(outer) = outer_annotation_aliases {
@@ -199,6 +202,7 @@ impl Linter {
         }
         self.untracked_dtypes = outer_untracked;
         self.alias_groups = outer_aliases;
+        self.escapes = outer_escapes;
         self.current_return = outer_return;
         self.open_frames = outer_open_frames;
         self.open_reads.replace(outer_open_reads);

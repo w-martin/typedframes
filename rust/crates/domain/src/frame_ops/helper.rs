@@ -14,6 +14,42 @@ pub(crate) struct HelperSummary {
     pub(crate) in_place: Vec<ColumnEdit>,
 }
 
+/// As `summarize_helper`, with an unknown in-place edit when the frame parameter may change
+/// in a way the summary does not follow (see `columns_may_change`).
+pub(crate) fn summarize_helper_strictly(
+    func_def: &ast::StmtFunctionDef,
+    resolve: Resolve,
+) -> Option<HelperSummary> {
+    let summary = summarize_helper(func_def);
+    let parameters = &func_def.parameters;
+    let mut names = parameters
+        .posonlyargs
+        .iter()
+        .chain(parameters.args.iter())
+        .map(|p| p.parameter.name.as_str())
+        .skip_while(|p| matches!(*p, "self" | "cls"));
+    // `def tag(*frames)`: what it does with them.
+    let variadic = [&parameters.vararg, &parameters.kwarg]
+        .into_iter()
+        .flatten()
+        .map(|p| p.name.as_str());
+    let Some(first) = names.next().or_else(|| variadic.clone().next()) else {
+        return summary;
+    };
+    let changes = params_may_change(func_def, &[first], resolve)[0];
+    if !changes {
+        return summary;
+    }
+    let mut summary = summary.unwrap_or(HelperSummary {
+        returned: None,
+        in_place: Vec::new(),
+    });
+    if !summary.in_place.contains(&ColumnEdit::Unknown) {
+        summary.in_place.push(ColumnEdit::Unknown);
+    }
+    Some(summary)
+}
+
 /// An edit that only happens under a condition or loop is `Unknown`: the frame's columns
 /// then depend on a branch the checker does not follow. `None` when `f` neither returns
 /// its parameter nor edits it in place -- a call to it says nothing about the frame.

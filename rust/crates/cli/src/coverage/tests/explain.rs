@@ -267,3 +267,31 @@ fn test_should_report_no_calls_found_when_there_is_nothing_to_explain() {
         format_explain(&Sources::default(), &PathBuf::from("/p"))
     );
 }
+
+#[test]
+fn test_should_list_why_columns_are_unknown_in_explain_text_and_json() {
+    // arrange: a load through an unseen repository, not among the DataFrame-shaped calls
+    let untyped = vec![json!({
+        "file": "/p/a.py", "line": 11, "col": 5, "var": "df",
+        "reason": "SQL not followed: `query` is a parameter (a.py:11)"
+    })];
+    let sources = Sources {
+        untyped_sites: &untyped,
+        ..Sources::default()
+    };
+
+    // act
+    let report = format_explain(&sources, Path::new("/p"));
+    let payload = explain_json(&sources, Path::new("/p"));
+
+    // assert
+    let expected = "\
+a.py
+  why columns are unknown:
+    11:5         df               SQL not followed: `query` is a parameter (a.py:11)";
+    assert_eq!(expected, report);
+    assert_eq!(
+        json!("SQL not followed: `query` is a parameter (a.py:11)"),
+        payload["files"][0]["untracked_reasons"][0]["reason"]
+    );
+}

@@ -95,6 +95,10 @@ impl Linter {
         if !SQL_LOAD_FUNCTIONS.contains(&func_name) {
             return (None, LoadKind::File);
         }
+        // `pd.read_sql = wrapper` somewhere in the project: the load may give anything.
+        if self.is_rebound(func_name) || self.is_rebound_exact(&format!(".{func_name}")) {
+            return (None, LoadKind::Sql);
+        }
 
         // chunksize= makes the call return an iterator of frames, not a single frame —
         // there is no one column set to attach to the assigned variable.

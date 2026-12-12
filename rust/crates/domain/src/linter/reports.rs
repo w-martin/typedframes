@@ -117,7 +117,13 @@ impl Linter {
         self.pandas_only_file = imports_only_pandas(&module.body);
         self.polars_names = crate::polars_names::polars_names(&module.body);
         let mut function_names = FunctionNameCollector {
+            module_defs: module
+                .body
+                .iter()
+                .filter_map(|s| s.as_function_def_stmt().map(|d| (d.name.as_str(), d)))
+                .collect(),
             names: std::collections::HashSet::new(),
+            call_params: HashMap::new(),
             summaries: HashMap::new(),
             seen: std::collections::HashSet::new(),
             current_class: None,
@@ -133,6 +139,7 @@ impl Linter {
             self.class_methods.insert(class, methods);
         }
         self.helper_summaries = function_names.summaries;
+        self.indirect.call_params = function_names.call_params;
         for (key, summary) in &self.imported_summaries {
             self.helper_summaries
                 .entry(key.clone())

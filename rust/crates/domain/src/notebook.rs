@@ -37,6 +37,8 @@ pub struct NotebookUntypedSite {
     pub col: usize,
     pub var: String,
     pub phrase: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub reason: String,
 }
 
 /// The [`crate::errors::TypedSite`] counterpart, relocated to notebook coordinates.
@@ -231,6 +233,7 @@ fn untyped_site(index: &NotebookIndex, s: crate::errors::UntypedSite) -> Noteboo
         col: s.col,
         var: s.var,
         phrase: s.phrase,
+        reason: s.reason,
     }
 }
 
@@ -406,6 +409,7 @@ mod tests {
                 col: 1,
                 var: "df".to_string(),
                 phrase: String::new(),
+                reason: String::new(),
             }],
             typed_sites: vec![TypedSite {
                 line: 1,

@@ -275,7 +275,7 @@ impl UsageScan<'_> {
             // make a column that may not exist yet look required). Anything
             // else -- a mask, a computed key -- can touch columns we can't
             // enumerate.
-            match crate::ast_extract::extract_string_list_or_single(&sub.slice) {
+            match crate::ast_extract::subscript_columns(&sub.slice) {
                 None => self.record_other(
                     at,
                     "assignment through this subscript",

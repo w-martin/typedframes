@@ -94,7 +94,7 @@ impl Linter {
         let (current_line, current_col) = self.visit_assign_targets(errors, assign);
 
         if let Expr::Call(call) = &*assign.value {
-            if self.assign_sql_reference_load(assign, (current_line, current_col), call) {
+            if self.assign_sql_reference_load(errors, assign, (current_line, current_col), call) {
                 self.track_assignment_targets(errors, assign);
                 return;
             }

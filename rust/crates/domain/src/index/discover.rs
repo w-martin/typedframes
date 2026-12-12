@@ -11,6 +11,16 @@ pub(crate) fn collect_py_files(
     dir: &Path,
     resolved_excludes: &std::collections::HashSet<String>,
 ) -> Vec<PathBuf> {
+    collect_files(fs, dir, resolved_excludes, "py")
+}
+
+/// The files under `dir` with the extension `extension`, as `collect_py_files` finds them.
+pub(crate) fn collect_files(
+    fs: &dyn crate::ports::FileSystem,
+    dir: &Path,
+    resolved_excludes: &std::collections::HashSet<String>,
+    extension: &str,
+) -> Vec<PathBuf> {
     let mut result = Vec::new();
     let mut stack = vec![dir.to_path_buf()];
     while let Some(current) = stack.pop() {
@@ -26,7 +36,7 @@ pub(crate) fn collect_py_files(
             }
             if entry.is_dir {
                 stack.push(path);
-            } else if path.extension().and_then(|e| e.to_str()) == Some("py") {
+            } else if path.extension().and_then(|e| e.to_str()) == Some(extension) {
                 result.push(path);
             }
         }

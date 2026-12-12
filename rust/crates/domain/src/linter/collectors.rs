@@ -255,8 +255,11 @@ impl<'a, 'k> ContractTargets<'a, 'k> {
 
 // AST visitor collecting the name of every function and method defined anywhere in the
 // module -- see `Linter::file_function_names`.
-pub(super) struct FunctionNameCollector {
+pub(super) struct FunctionNameCollector<'a> {
+    // The module's own functions, for what a name handed a frame as a callable does.
+    pub(super) module_defs: HashMap<&'a str, &'a ast::StmtFunctionDef>,
     pub(super) names: std::collections::HashSet<String>,
+    pub(super) call_params: HashMap<String, Option<super::indirect_state::CallParams>>,
     pub(super) summaries: HashMap<FnKey, HelperSummary>,
     pub(super) seen: std::collections::HashSet<FnKey>,
     pub(super) current_class: Option<String>,
@@ -266,7 +269,7 @@ pub(super) struct FunctionNameCollector {
     pub(super) annotated_methods: HashMap<String, HashMap<String, String>>,
 }
 
-impl<'a> Visitor<'a> for FunctionNameCollector {
+impl<'a> Visitor<'a> for FunctionNameCollector<'a> {
     fn visit_stmt(&mut self, stmt: &'a Stmt) {
         match stmt {
             Stmt::ClassDef(class_def) => {
@@ -307,24 +310,28 @@ impl<'a> Visitor<'a> for FunctionNameCollector {
                             .insert(func_def.name.to_string(), annotated);
                     }
                 }
-                // A decorator can change what a call actually does or returns in ways this
-                // checker has no way to see (memoization returning a stale/shared object,
-                // a wrapper substituting its own return value, a context manager, ...).
-                // `staticmethod`/`classmethod`/`abstractmethod`/`override` are transparent
-                // -- they don't touch the call at runtime -- so a function bearing only
-                // those still gets a summary; anything else forfeits one entirely, same as
-                // a function this scan can't otherwise characterize.
-                let opaque_decorator = func_def.decorator_list.iter().any(|decorator| {
-                    !matches!(
-                        ast_extract::decorator_name(&decorator.expression),
-                        Some("staticmethod" | "classmethod" | "abstractmethod" | "override")
-                    )
-                });
+                let defs = &self.module_defs;
+                let resolve = |name: &str| match defs.get(name) {
+                    Some(def) if crate::frame_ops::changes_first_param(def) => {
+                        crate::frame_ops::Callable::Changes
+                    }
+                    Some(_) => crate::frame_ops::Callable::Looks,
+                    None => crate::frame_ops::Callable::Other,
+                };
+                let summary = decorated_summary(func_def, &resolve);
+                let top_level = self.current_class.is_none()
+                    && self
+                        .module_defs
+                        .get(func_def.name.as_str())
+                        .is_some_and(|d| std::ptr::eq(*d, func_def));
+                if top_level {
+                    let params = (func_def.decorator_list.is_empty()
+                        && !self.call_params.contains_key(func_def.name.as_str()))
+                    .then(|| super::indirect_state::CallParams::of(func_def));
+                    self.call_params.insert(func_def.name.to_string(), params);
+                }
                 // A second definition of the same key (overload, conditional
                 // redefinition) is only trusted if it agrees.
-                let summary = (!opaque_decorator)
-                    .then(|| summarize_helper(func_def))
-                    .flatten();
                 if !self.seen.insert(key.clone()) {
                     if self.summaries.get(&key) != summary.as_ref() {
                         self.summaries.remove(&key);
@@ -341,5 +348,40 @@ impl<'a> Visitor<'a> for FunctionNameCollector {
             _ => {}
         }
         ast_visitor::walk_stmt(self, stmt);
+    }
+}
+
+// A decorator can change what a call does or returns in ways this checker cannot see (a
+// wrapper substituting its own return value, a context manager, ...).
+// `staticmethod`/`classmethod`/`abstractmethod`/`override` don't touch the call at runtime;
+// `@cache`/`@lru_cache` cannot take a frame. Any other decorator may hand the function, or
+// keep, a changed frame, so the call changes what it is given in unknown ways.
+fn decorated_summary(
+    func_def: &ast::StmtFunctionDef,
+    resolve: crate::frame_ops::Resolve,
+) -> Option<HelperSummary> {
+    let transparent = |names: &[&str]| {
+        func_def.decorator_list.iter().all(|decorator| {
+            ast_extract::decorator_name(&decorator.expression).is_some_and(|n| names.contains(&n))
+        })
+    };
+    const PLAIN: &[&str] = &["staticmethod", "classmethod", "abstractmethod", "override"];
+    const CACHED: &[&str] = &[
+        "cache",
+        "lru_cache",
+        "staticmethod",
+        "classmethod",
+        "abstractmethod",
+        "override",
+    ];
+    if transparent(PLAIN) {
+        summarize_helper_strictly(func_def, resolve)
+    } else if transparent(CACHED) {
+        None
+    } else {
+        Some(HelperSummary {
+            returned: None,
+            in_place: vec![ColumnEdit::Unknown],
+        })
     }
 }

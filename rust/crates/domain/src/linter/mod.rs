@@ -21,10 +21,10 @@ use crate::errors::{DataFrameCallSite, LegEvent, LintError, TypedSite, UntypedSi
 use crate::frame_ops::{
     apply_edits, class_chain, classify_rhs, column_write_target, describe_rhs,
     dynamic_column_write_receiver, inplace_drop_columns, inplace_literal, inplace_rename_mapping,
-    keyword, merged_columns, resolve_delegates, row_insert_receiver, summarize_helper, ColumnEdit,
-    FnKey, HelperSummary, InplaceColumns, Kind, Merged,
+    keyword, merged_columns, resolve_delegates, row_insert_receiver, summarize_helper_strictly,
+    ColumnEdit, FnKey, HelperSummary, InplaceColumns, Kind, Merged,
 };
-use crate::index::{resolve_module_file_with_root, IndexEntry, ProjectIndex};
+use crate::index::{IndexEntry, ProjectIndex};
 use crate::typo::find_best_match;
 use crate::{
     ast_extract, call_contracts, column_usage, contract, helpers, query_names, sql, static_eval,
@@ -73,16 +73,31 @@ mod error_ranking;
 mod exact_frames;
 mod expressions;
 mod feast;
+mod field_owners;
+mod field_stores;
+pub(crate) use field_stores::Stored;
+mod store_groups;
+pub(crate) use store_groups::StoreGroups;
+mod escape_reach;
+mod escaped_frames;
+mod field_trust;
 mod forwarders;
+mod frame_aliases;
 mod frame_combines;
 mod frame_loops;
+mod frame_params;
+mod frame_spellings;
 mod function_returns;
 mod functions;
 mod groupby;
+mod held_attributes;
 mod helper_calls;
 mod hints;
 mod import_symbols;
 mod index_bindings;
+mod indirect_changes;
+mod indirect_scan;
+mod indirect_state;
 mod inplace;
 mod known_tests;
 mod load_assignments;
@@ -91,6 +106,7 @@ mod loop_passes;
 mod loop_reads;
 mod method_columns;
 mod module_imports;
+mod nested_code;
 mod object_frames;
 mod open_after;
 mod open_derivations;
@@ -101,6 +117,7 @@ mod origin_scan;
 mod origins;
 mod pandas_combines;
 mod pandera;
+mod param_effects;
 mod path_bindings;
 mod polars_ops;
 mod reach_visitors;
@@ -121,6 +138,10 @@ mod star_contracts;
 mod state;
 mod statements;
 mod string_bindings;
+mod trace_breaks;
+mod traced_locals;
+mod traced_sql;
+mod traced_sql_calls;
 mod tracking;
 mod untyped_sites;
 
@@ -133,6 +154,7 @@ pub(crate) use collectors::*;
 use dict_list_bindings::*;
 use error_ranking::*;
 pub(crate) use forwarders::*;
+pub(crate) use frame_params::{frame_params as frame_sites, FrameConstructors, FrameParams};
 use hints::*;
 use inplace::*;
 use module_imports::*;
@@ -306,7 +328,8 @@ type FeastColumns = (Option<Vec<String>>, Option<Vec<String>>);
 
 const MAX_SQL_FILE_BYTES: u64 = 256 * 1024;
 
-const MAX_SQL_FILE_READS_PER_FILE: u32 = 32;
+// Distinct files: a module holding one query per load reads one each.
+const MAX_SQL_FILE_READS_PER_FILE: u32 = 256;
 
 const GROUPBY_SELECTION_AGGREGATE_REDUCTIONS: &[&str] = &[
     "mean", "sum", "median", "min", "max", "first", "last", "std", "var", "count", "nunique",

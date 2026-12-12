@@ -8,5 +8,5 @@ dependencies = [
     "pandas",
     "pyarrow",
     "mypy>=2.4.1",
-    "typedframes[mypy]>=0.15.2",
+    "typedframes[mypy]>=0.16.0",
 ]

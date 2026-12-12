@@ -176,7 +176,7 @@ impl CertainScan {
             return;
         };
         self.accounted.insert(sub.value.range().start().to_u32());
-        if let Some(columns) = crate::ast_extract::extract_string_list_or_single(&sub.slice) {
+        if let Some(columns) = crate::ast_extract::subscript_columns(&sub.slice) {
             for column in columns {
                 if !self.reads[param].contains(&column) {
                     self.reads[param].push(column);

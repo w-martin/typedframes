@@ -5,7 +5,7 @@ description = "Runnable typedframes example: SQL column inference against Azure 
 requires-python = ">=3.11"
 dependencies = [
     "pyodbc>=5.5.0",
-    "pandas>=3.1.1",
+    "pandas>=3.1.2",
 ]
 
 [dependency-groups]

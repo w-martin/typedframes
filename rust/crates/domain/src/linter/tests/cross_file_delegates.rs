@@ -26,16 +26,17 @@ fn test_should_still_resolve_a_staticmethod_or_classmethod_helper() {
 }
 
 #[test]
-fn test_should_not_treat_a_decorated_helper_call_as_in_place_when_called_as_a_statement() {
+fn test_should_not_check_a_frame_handed_to_a_decorated_helper() {
     // arrange / act
     let (_, errors) = lint_source(
             "import pandas as pd\n\n\ndef audited(f):\n    return f\n\n\n@audited\ndef add(df):\n    df[\"z\"] = 1\n\n\ndf = pd.read_csv(\"a.csv\", usecols=[\"a\"])\nadd(df)\nprint(df[\"z\"])\n",
         );
 
-    // assert: `audited` may hand back a wrapper with entirely different behaviour, so
-    // the call is not known to mutate `df` at all -- old columns still validated.
-    assert_eq!(errors.len(), 1, "errors: {errors:?}");
-    assert_eq!(errors[0].code, CODE_UNKNOWN_COLUMN);
+    // assert: `audited` may hand back a wrapper that changes `df` in ways no edit shows.
+    assert!(
+        errors.iter().all(|e| e.code != CODE_UNKNOWN_COLUMN),
+        "errors: {errors:?}"
+    );
 }
 
 #[test]

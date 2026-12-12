@@ -8,7 +8,7 @@ dependencies = [
     "pandas>=2.2.3",
     "polars>=2.2.0",
     "strictly-typed-pandas>=0.3.7",
-    "typedframes[mypy]>=0.15.2",
+    "typedframes[mypy]>=0.16.0",
 ]
 
 [tool.typedframes]

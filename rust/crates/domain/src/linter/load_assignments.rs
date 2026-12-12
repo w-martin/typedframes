@@ -34,10 +34,23 @@ impl Linter {
         let (extracted, load_kind) = self.extract_load_columns(func_name, call);
         match extracted {
             Some(cols) => {
+                // The columns a load's `SELECT` list names, before any become its index.
+                let moves_columns = call.arguments.keywords.iter().any(|k| {
+                    k.arg
+                        .as_ref()
+                        .is_some_and(|a| matches!(a.as_str(), "index_col" | "index"))
+                });
+                if !moves_columns {
+                    self.exact_loads.insert(current_line);
+                }
                 self.register_load_columns(assign, current_line, current_col, cols);
             }
             None => {
                 self.register_unknown_load(assign, current_line, current_col);
+                if let Some(why) = self.untraced_sql_load(load_kind, call) {
+                    errors.push(self.untraced_sql_warning((current_line, current_col), &why));
+                    return;
+                }
                 let hint = match load_kind {
                     LoadKind::Sql => {
                         "name the columns in the `SELECT` list \

@@ -30,6 +30,10 @@ pub(super) struct ResultUse {
     pub(super) bindings: usize,
     // Attributes read off it that no frame has.
     pub(super) unframelike: Vec<String>,
+    // Calls it is handed to: the callee as written, and its position or keyword.
+    pub(super) passed: Vec<(String, Option<usize>, Option<String>)>,
+    // `self.<attr> = it`.
+    pub(super) stored: Vec<String>,
 }
 
 // Methods a Series, dict, list, string or database cursor does not share, `groupby` aside.
@@ -69,6 +73,13 @@ impl<'a> Visitor<'a> for DataFrameShapedUsageCollector {
                         self.use_of(name).bindings += 1;
                     }
                 }
+                if let (Expr::Name(value), [Expr::Attribute(target)]) =
+                    (&*assign.value, &assign.targets[..])
+                {
+                    if matches!(&*target.value, Expr::Name(n) if n.id.as_str() == "self") {
+                        self.use_of(value).stored.push(target.attr.to_string());
+                    }
+                }
             }
             Stmt::Return(ret) if self.returns_frame => {
                 if let Some(Expr::Name(name)) = ret.value.as_deref() {
@@ -98,6 +109,7 @@ impl<'a> Visitor<'a> for DataFrameShapedUsageCollector {
             Expr::Call(call) => {
                 self.note_written_by(call);
                 self.note_reserved_method_call(call);
+                self.note_passed(call);
             }
             Expr::Attribute(attr) => self.note_attribute(attr),
             _ => {}
@@ -184,6 +196,29 @@ impl DataFrameShapedUsageCollector {
             && !RESERVED_METHODS.contains(&name)
         {
             self.use_of(base).unframelike.push(name.to_string());
+        }
+    }
+
+    fn note_passed(&mut self, call: &ast::ExprCall) {
+        let callee = match &*call.func {
+            Expr::Name(n) => n.id.to_string(),
+            Expr::Attribute(a) => match &*a.value {
+                Expr::Name(receiver) => format!("{}.{}", receiver.id, a.attr),
+                _ => return,
+            },
+            _ => return,
+        };
+        for (position, argument) in call.arguments.args.iter().enumerate() {
+            if let Expr::Name(name) = argument {
+                let passed = (callee.clone(), Some(position), None);
+                self.use_of(name).passed.push(passed);
+            }
+        }
+        for keyword in &call.arguments.keywords {
+            if let (Some(arg), Expr::Name(name)) = (&keyword.arg, &keyword.value) {
+                let passed = (callee.clone(), None, Some(arg.to_string()));
+                self.use_of(name).passed.push(passed);
+            }
         }
     }
 

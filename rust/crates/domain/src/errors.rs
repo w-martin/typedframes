@@ -124,6 +124,9 @@ pub struct UntypedSite {
     pub var: String,
     /// A stable two-word name for the site (see `phrase`); empty until assigned.
     pub phrase: String,
+    /// Why the site's columns are unknown, where the checker can say.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub reason: String,
 }
 
 /// Downstream usage the checker observed for one [`UntypedSite`] -- what a schema for

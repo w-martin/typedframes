@@ -102,6 +102,58 @@ fn to_expr(value: &Value, range: TextRange) -> Option<Expr> {
     })
 }
 
+const STR_ATTRIBUTES: &[&str] = &[
+    "capitalize",
+    "casefold",
+    "center",
+    "count",
+    "encode",
+    "endswith",
+    "expandtabs",
+    "find",
+    "format",
+    "format_map",
+    "index",
+    "isalnum",
+    "isalpha",
+    "isascii",
+    "isdecimal",
+    "isdigit",
+    "isidentifier",
+    "islower",
+    "isnumeric",
+    "isprintable",
+    "isspace",
+    "istitle",
+    "isupper",
+    "join",
+    "ljust",
+    "lower",
+    "lstrip",
+    "maketrans",
+    "partition",
+    "removeprefix",
+    "removesuffix",
+    "replace",
+    "rfind",
+    "rindex",
+    "rjust",
+    "rpartition",
+    "rsplit",
+    "rstrip",
+    "split",
+    "splitlines",
+    "startswith",
+    "strip",
+    "swapcase",
+    "title",
+    "translate",
+    "upper",
+    "zfill",
+    "value",
+    "name",
+];
+
 // Finds the outermost expressions that evaluate, top-down.
 struct SiteFinder<'e> {
     pub(super) evaluator: &'e Evaluator<'e>,
@@ -149,7 +201,18 @@ impl<'a> Visitor<'a> for SiteFinder<'_> {
             }
         }
         match expr {
-            Expr::Attribute(a) => self.protect(&a.value),
+            Expr::Attribute(a) => {
+                self.protect(&a.value);
+                ast_visitor::walk_expr(self, expr);
+                // `Query.MEMBERS.text()`: a string has no such attribute, so the receiver is
+                // the enum member itself, not the value it would fold to.
+                if matches!(self.sites.get(&a.value.range()), Some(Value::Str(_)))
+                    && !STR_ATTRIBUTES.contains(&a.attr.as_str())
+                {
+                    self.sites.remove(&a.value.range());
+                }
+                return;
+            }
             Expr::Subscript(s) => self.protect(&s.value),
             Expr::Call(c) => self.protect(&c.func),
             _ => {}

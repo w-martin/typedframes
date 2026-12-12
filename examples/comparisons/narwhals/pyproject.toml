@@ -4,12 +4,12 @@ version = "0.1.0"
 description = "Example comparing narwhals with typedframes"
 requires-python = ">=3.11"
 dependencies = [
-    "narwhals>=2.29.0",
+    "narwhals>=2.31.0",
     "pandas",
     "polars",
     "mypy",
-    "typedframes[mypy]>=0.15.2",
-    "pandas-stubs>=3.1.0.261029",
+    "typedframes[mypy]>=0.16.0",
+    "pandas-stubs>=3.1.2.261202",
 ]
 
 [tool.typedframes]

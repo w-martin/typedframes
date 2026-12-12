@@ -10,6 +10,10 @@ impl Linter {
         if self.open_columns.remove(schema).is_some() {
             self.unresolved_schemas.remove(schema);
         }
+        self.filter_schemas.remove(schema);
+        if open.as_ref().is_some_and(|o| o.filter) {
+            self.filter_schemas.insert(schema.to_string());
+        }
         let Some(open) = open.filter(ast_extract::OpenColumns::is_open) else {
             return;
         };
@@ -21,8 +25,19 @@ impl Linter {
         let bases: Vec<ast_extract::OpenColumns> = class_def
             .bases()
             .iter()
-            .filter_map(|base| self.open_columns.get(base.as_name_expr()?.id.as_str()))
-            .cloned()
+            .filter_map(|base| {
+                let name = base.as_name_expr()?.id.as_str();
+                match self.open_columns.get(name) {
+                    Some(open) => Some(open.clone()),
+                    None => self
+                        .filter_schemas
+                        .contains(name)
+                        .then(|| ast_extract::OpenColumns {
+                            filter: true,
+                            ..Default::default()
+                        }),
+                }
+            })
             .collect();
         let open = ast_extract::class_open_columns(class_def, &bases);
         self.set_open_columns(class_def.name.as_str(), Some(open));

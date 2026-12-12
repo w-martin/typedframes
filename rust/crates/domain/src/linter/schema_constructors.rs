@@ -50,11 +50,11 @@ impl Linter {
             );
         } else if let Expr::Name(base) = current_expr {
             if self.bind_schema_validation(
-                assign,
+                errors,
+                (assign, call),
                 base,
                 attr.attr.as_str(),
-                current_line,
-                current_col,
+                (current_line, current_col),
             ) {
                 return;
             }

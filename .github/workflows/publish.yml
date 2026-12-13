@@ -153,7 +153,8 @@ jobs:
           target: ${{ matrix.target }}
           args: --release --out ../../extension-dist
           working-directory: rust/python
-          manylinux: auto
+          # jemalloc 5.4 uses `__has_include`, which the manylinux2014 aarch64 cross GCC (4.8.5) cannot parse.
+          manylinux: 2_28
           docker-options: ${{ matrix.docker_options }}
 
       # Free-threaded interpreters cannot load the abi3 module, so a second one is built for them (PEP 803's abi3t,
@@ -175,7 +176,7 @@ jobs:
           # Inside the manylinux container the host's interpreter path does not exist; the image has its own.
           args: --release --features abi3t -i ${{ runner.os == 'Linux' && 'python3.15t' || steps.free-threaded.outputs.python-path }} --out ../../extension-dist
           working-directory: rust/python
-          manylinux: auto
+          manylinux: 2_28
           docker-options: ${{ matrix.docker_options }}
 
       - name: Stage the extension modules
@@ -195,7 +196,7 @@ jobs:
         with:
           target: ${{ matrix.target }}
           args: --profile cli --out dist
-          manylinux: auto
+          manylinux: 2_28
           docker-options: ${{ matrix.docker_options }}
 
       - name: Check the wheel holds the executable and both extension modules

@@ -105,6 +105,9 @@ pip install typedframes[pandas]   # includes pandas
 pip install typedframes[polars]   # includes polars
 ```
 
+Linux wheels are built for glibc 2.28 or later (`manylinux_2_28`); on older distributions use the static executable
+below.
+
 Without Python, for example in a minimal container, each release also carries a static Linux executable
 (`x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl`) with no libc dependency, so it runs on any distribution,
 including Alpine and an empty `scratch` image:
